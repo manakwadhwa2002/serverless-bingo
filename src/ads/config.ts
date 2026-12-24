@@ -21,7 +21,9 @@ export const AD_CONFIG = {
     },
   },
   web: {
-    /** AdSense publisher id (ca-pub-XXXXXXXXXXXXXXXX) for H5 Games Ads (adBreak). */
+    /** AdSense publisher id (ca-pub-XXXXXXXXXXXXXXXX) for H5 Games Ads (adBreak). Empty = no web ads. */
     adsenseClient: '',
+    /** Serve Google's test ad breaks (data-adbreak-test) until the site is approved. */
+    testMode: true,
   },
 };

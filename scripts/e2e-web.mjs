@@ -35,7 +35,6 @@ await A.getByRole('button', { name: /Start game \(2 players\)/ }).waitFor({ time
 console.log('bob visible to host after', Date.now() - t0, 'ms');
 await shot(A, '02-lobby-host');
 await shot(B, '03-lobby-guest');
-await A.getByRole('radio', { name: /3 by 3/ }).click();
 await A.getByRole('button', { name: /Start game/ }).click();
 
 const shots = new Set();

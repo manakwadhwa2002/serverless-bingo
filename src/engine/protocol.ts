@@ -8,7 +8,9 @@ export const MAX_PLAYERS = 5;
 export const MIN_PLAYERS = 2;
 /** Time (ms) each player has to cut a number. Fixed: not a setting. */
 export const TURN_MS = 7000;
-const TURN_TIMES = [TURN_MS] as const;
+/** Accepted range for the turn time, so tuning TURN_MS never splits players on different app versions. */
+const TURN_MS_MIN = 5000;
+const TURN_MS_MAX = 30000;
 export const MAX_NAME = 20;
 export const MAX_ROUND = 10000;
 const MAX_ATTEMPTS = 30;
@@ -57,7 +59,7 @@ const isRound = (v: unknown): v is number => Number.isInteger(v) && (v as number
 const isInt = (v: unknown, lo: number, hi: number): v is number => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
 
 export function isValidSettings(s: any): s is RoundSettings {
-  return s !== null && typeof s === 'object' && GRID_SIZES.includes(s.size as GridSize) && (TURN_TIMES as readonly number[]).includes(s.callMs);
+  return s !== null && typeof s === 'object' && GRID_SIZES.includes(s.size as GridSize) && Number.isInteger(s.callMs) && s.callMs >= TURN_MS_MIN && s.callMs <= TURN_MS_MAX;
 }
 
 /** Strict structural validation of untrusted input. Returns null if anything is off. */

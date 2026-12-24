@@ -116,6 +116,8 @@ export interface SessionView {
   msSinceOpen: number;
   /** The host's latest presence message is a "leave": they closed the game. */
   hostLeft: boolean;
+  /** The host runs an app version this client can't talk to. */
+  versionMismatch: boolean;
   peers: PeerInfo[];
   round?: RoundState;
   phase: RoundPhase | 'lobby';
@@ -178,6 +180,8 @@ export class RoomSession {
   /** Players caught cheating or stalling after secrets were sealed. Out for the rest of the room. */
   banned = new Set<string>();
   hostCheated: string | null = null;
+  /** Set when the host's messages can't be parsed: different app versions. */
+  versionMismatch = false;
   redeals = 0;
   notices: string[] = [];
   private lastPrune = 0;
@@ -243,7 +247,16 @@ export class RoomSession {
     const now = this.now();
     const tsMs = typeof ts === 'number' && Number.isFinite(ts) ? Math.min(ts, now) : now;
     const msg = parseEnvelope(raw, this.roomId);
-    if (!msg) return;
+    if (!msg) {
+      // A message for this room from the host that we can't understand means the host runs a newer
+      // (or older) version of the app: tell the player instead of silently waiting forever.
+      const e = raw as any;
+      if (sender === this.hostPk && e && typeof e === 'object' && e.room === this.roomId && !this.versionMismatch) {
+        this.versionMismatch = true;
+        this.changed();
+      }
+      return;
+    }
     // Stale history (old rounds replayed by relays) is dropped without counting toward rate limits.
     if ('round' in msg && msg.round < this.currentRound - 1) return;
     if (sender !== this.me && !this.allow(sender, now)) return;
@@ -996,6 +1009,7 @@ export class RoomSession {
       hostOnline: this.isHost || (!!host && !host.left && now - host.lastSeen < TIMING.offlineAfterMs),
       msSinceOpen: now - this.openedAt,
       hostLeft: !this.isHost && !!host?.left,
+      versionMismatch: this.versionMismatch,
       peers: this.onlinePeers(now),
       round: rs,
       phase,

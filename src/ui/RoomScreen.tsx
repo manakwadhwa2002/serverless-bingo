@@ -6,7 +6,7 @@ import { MAX_PLAYERS, TURN_MS } from '../engine/protocol';
 import { inviteWebLink, RoomInvite } from '../net/links';
 import { RoomSession, SessionView } from '../session/RoomSession';
 import { useAds } from '../ads/AdProvider';
-import { buzz, copyText, shareInvite } from '../lib/platform';
+import { buzz, copyText, isWeb, reloadPage, shareInvite } from '../lib/platform';
 import { Prefs } from '../lib/storage';
 import { BingoCard } from './BingoCard';
 import { Button, Chip, Loading, RelayDot, Section } from './components';
@@ -55,6 +55,18 @@ export function RoomScreen({ invite, name, practiceBots, prefs, onPrefs, onExit 
     );
 
   const v = session.view();
+  if (v.versionMismatch && !v.inRound)
+    return (
+      <Shell onBack={exit} title="Update needed">
+        <Section title="This game uses a different version of Bingo">
+          <Text style={s.body}>
+            {isWeb ? 'Reload the page to get the latest version, then open the invite link again.' : 'Update Bingo from the Play Store, then open the invite link again.'}
+          </Text>
+          {isWeb && <Button title="Reload" onPress={() => reloadPage()} />}
+          <Button title="Back to menu" kind="secondary" onPress={exit} />
+        </Section>
+      </Shell>
+    );
   return (
     <View style={{ flex: 1 }}>
       <Shell onBack={exit} title={practiceBots ? 'Practice game' : `Room ${invite.roomId.slice(0, 6)}`} right={practiceBots ? undefined : <RelayDot {...v.relays} />}>

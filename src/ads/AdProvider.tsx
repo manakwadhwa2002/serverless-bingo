@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { AD_CONFIG, ADS_MODE, AdPlacement } from './config';
+import { initAds, showRealInterstitial } from './realAds';
 import { colors } from '../ui/theme';
 
 interface AdApi {
@@ -18,12 +19,15 @@ export const useAds = () => useContext(AdContext);
 export function AdProvider({ children }: { children: React.ReactNode }) {
   const [current, setCurrent] = useState<{ placement: AdPlacement; resolve: () => void } | null>(null);
   const lastShown = useRef(0);
+  useEffect(() => {
+    if (ADS_MODE === 'real') initAds().catch(() => {}); // consent + preload early, off the game's critical path
+  }, []);
 
   const showInterstitial = useCallback(async (placement: AdPlacement) => {
     if (ADS_MODE === 'off') return;
     if (Date.now() - lastShown.current < AD_CONFIG.minIntervalMs && placement === 'game_start') return;
     lastShown.current = Date.now();
-    // ADS_MODE === 'real' → plug the real adapter here (see integrate-ads skill).
+    if (ADS_MODE === 'real') return showRealInterstitial(placement).catch(() => {});
     await new Promise<void>((resolve) => setCurrent({ placement, resolve }));
   }, []);
 

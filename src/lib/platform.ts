@@ -53,3 +53,8 @@ export function setWebHash(hash: string) {
   const url = window.location.pathname + window.location.search + (hash ? hash : '');
   window.history.replaceState(null, '', url);
 }
+
+/** Web only: reload the page (e.g. to pick up a newer deployed version). */
+export function reloadPage() {
+  if (isWeb && typeof window !== 'undefined') window.location.reload();
+}

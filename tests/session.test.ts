@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { MemoryBus } from '../src/net/memoryTransport';
 import { RoomSession, SeedStore, SessionView } from '../src/session/RoomSession';
 import { commitFor } from '../src/engine/fairness';
+import { parseEnvelope } from '../src/engine/protocol';
 import { completionIndex } from '../src/engine/card';
 import { TIMING } from '../src/config';
 import type { RoundSettings } from '../src/engine/fairness';
@@ -651,6 +652,26 @@ describe('audit regressions (abort-to-reroll attacks)', () => {
     // a non-host's unknown "leave" is not stored
     guest.receive(pkOf(5), { v: V, room: ROOM, m: { t: 'leave' } }, clock.t);
     expect(guest.peers.has(pkOf(5))).toBe(false);
+  });
+
+  it('a host on a different app version is detected (not an endless wait)', () => {
+    const net = makeNet(2);
+    const guest = net.peers[1];
+    // junk from a non-host, or a message for another room, is just ignored
+    guest.receive(pkOf(5), { v: 999, room: ROOM, m: { t: 'hello', name: 'x' } });
+    guest.receive(pkOf(0), { v: 999, room: 'otherroom0000000', m: { t: 'hello', name: 'x' } });
+    expect(guest.view().versionMismatch).toBe(false);
+    // the host's roster in a format this version can't read
+    guest.receive(pkOf(0), { v: 999, room: ROOM, m: { t: 'roster', round: 1 } });
+    expect(guest.view().versionMismatch).toBe(true);
+  });
+
+  it('turn time is accepted within a range, so tuning it does not split app versions', () => {
+    const roster = (callMs: number) => parseEnvelope({ v: V, room: ROOM, m: { t: 'roster', round: 1, players: [{ pk: pkOf(0), name: 'H' }], settings: { size: 5, callMs }, removed: [] } }, ROOM);
+    expect(roster(7000)).not.toBeNull();
+    expect(roster(10000)).not.toBeNull();
+    expect(roster(1000)).toBeNull();
+    expect(roster(600000)).toBeNull();
   });
 
   it('a replayed old "leave" does not override a newer hello', () => {

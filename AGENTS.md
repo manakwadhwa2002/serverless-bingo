@@ -50,7 +50,7 @@ Run lint and typecheck before declaring any task done.
 
 | Fact | Value |
 |---|---|
-| Android package | `com.manakwadhwa.serverlessbingo` |
+| Android package | `com.bingo.free` |
 | Public web URL | https://manakwadhwa2002.github.io/serverless-bingo/ (base path `/serverless-bingo`) |
 | Test / typecheck | `npm test` · `npm run typecheck` |
 | Web build / deploy | `npm run build:web` (adds CSP, 404.html, .nojekyll, privacy.html) · `npm run deploy:web` |

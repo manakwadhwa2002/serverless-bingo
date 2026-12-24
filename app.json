@@ -17,10 +17,10 @@
     },
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.manakwadhwa.serverlessbingo"
+      "bundleIdentifier": "com.bingo.free"
     },
     "android": {
-      "package": "com.manakwadhwa.serverlessbingo",
+      "package": "com.bingo.free",
       "versionCode": 2,
       "adaptiveIcon": {
         "backgroundColor": "#1B1446",

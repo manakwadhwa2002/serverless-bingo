@@ -125,6 +125,10 @@ export default function App() {
               onPrivacy={() => setScreen({ kind: 'privacy' })}
               lastRoom={lastRoom}
               pendingInvite={pending}
+              onDismissInvite={() => {
+                setPending(null);
+                setWebHash('');
+              }}
               busy={busy}
             />
           )}

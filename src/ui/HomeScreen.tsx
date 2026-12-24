@@ -16,10 +16,12 @@ interface Props {
   onPrivacy: () => void;
   lastRoom: RoomInvite | null;
   pendingInvite: RoomInvite | null;
+  /** Leave the invite screen without joining (back to the normal menu). */
+  onDismissInvite: () => void;
   busy: boolean;
 }
 
-export function HomeScreen({ name, onName, onCreate, onJoin, onPractice, onHowTo, onPrivacy, lastRoom, pendingInvite, busy }: Props) {
+export function HomeScreen({ name, onName, onCreate, onJoin, onPractice, onHowTo, onPrivacy, lastRoom, pendingInvite, onDismissInvite, busy }: Props) {
   const [code, setCode] = useState('');
   const [err, setErr] = useState<string | null>(null);
   const validName = !!sanitizeName(name);
@@ -61,49 +63,51 @@ export function HomeScreen({ name, onName, onCreate, onJoin, onPractice, onHowTo
       </Section>
 
       {pendingInvite ? (
+        // Opened from an invite link: the only action is joining that game.
         <Section title="You're invited">
-          <Text style={s.body}>You opened an invite link. Enter your name above, then join.</Text>
+          <Text style={s.body}>Enter your name above, then join your friends' game.</Text>
           <Button title="Join game" disabled={!validName || busy} onPress={() => onJoin(pendingInvite)} />
+          <Button title="Not now" kind="ghost" onPress={onDismissInvite} />
         </Section>
-      ) : null}
+      ) : (
+        <>
+          <Section title="Play with friends">
+            <Button title="Create a game" disabled={!validName || busy} onPress={onCreate} />
+            <Text style={s.or}>or join with an invite link</Text>
+            <TextInput
+              value={code}
+              onChangeText={(t) => {
+                setCode(t);
+                setErr(null);
+              }}
+              placeholder="Paste invite link here"
+              placeholderTextColor={colors.textDim}
+              style={s.input}
+              autoCapitalize="none"
+              autoCorrect={false}
+              accessibilityLabel="Invite link"
+            />
+            {err && <Text style={[s.hint, { color: colors.danger }]}>{err}</Text>}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Button
+                title="Paste"
+                kind="secondary"
+                onPress={async () => {
+                  const t = await pasteText();
+                  setCode(t);
+                  if (parseInvite(t) && validName) join(t);
+                }}
+              />
+              <Button title="Join" kind="secondary" style={{ flex: 1 }} disabled={!validName || !code || busy} onPress={() => join(code)} />
+            </View>
+            {lastRoom && <Button title="Rejoin last game" kind="ghost" disabled={!validName || busy} onPress={() => onJoin(lastRoom)} />}
+          </Section>
 
-      <Section title="Play with friends">
-        <Button title="Create a game" disabled={!validName || busy} onPress={onCreate} />
-        <Text style={s.or}>or join with an invite link</Text>
-        <TextInput
-          value={code}
-          onChangeText={(t) => {
-            setCode(t);
-            setErr(null);
-          }}
-          placeholder="Paste invite link here"
-          placeholderTextColor={colors.textDim}
-          style={s.input}
-          autoCapitalize="none"
-          autoCorrect={false}
-          accessibilityLabel="Invite link"
-        />
-        {err && <Text style={[s.hint, { color: colors.danger }]}>{err}</Text>}
-        <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Button
-            title="Paste"
-            kind="secondary"
-            onPress={async () => {
-              const t = await pasteText();
-              setCode(t);
-              if (parseInvite(t) && validName) join(t);
-            }}
-          />
-          <Button title="Join" kind="secondary" style={{ flex: 1 }} disabled={!validName || !code || busy} onPress={() => join(code)} />
-        </View>
-        {lastRoom && (
-          <Button title="Rejoin last game" kind="ghost" disabled={!validName || busy} onPress={() => onJoin(lastRoom)} />
-        )}
-      </Section>
-
-      <Section title="Solo">
-        <Button title="Practice against bots" kind="secondary" disabled={!validName} onPress={onPractice} />
-      </Section>
+          <Section title="Solo">
+            <Button title="Practice against bots" kind="secondary" disabled={!validName} onPress={onPractice} />
+          </Section>
+        </>
+      )}
 
       <View style={s.links}>
         <Pressable onPress={onHowTo} accessibilityRole="link" hitSlop={8}>

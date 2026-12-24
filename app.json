@@ -1,0 +1,53 @@
+{
+  "expo": {
+    "name": "Serverless Bingo",
+    "slug": "serverless-bingo",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "scheme": "serverlessbingo",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#1B1446",
+    "primaryColor": "#FFC93C",
+    "description": "Peer-to-peer multiplayer bingo with no server and no sign-up. Fair, cheat-proof draws for 2-5 players.",
+    "splash": {
+      "image": "./assets/splash-icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#1B1446"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.manakwadhwa.serverlessbingo"
+    },
+    "android": {
+      "package": "com.manakwadhwa.serverlessbingo",
+      "versionCode": 1,
+      "adaptiveIcon": {
+        "backgroundColor": "#1B1446",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "permissions": ["android.permission.INTERNET", "android.permission.VIBRATE"],
+      "blockedPermissions": [
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.RECORD_AUDIO"
+      ],
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "output": "single",
+      "name": "Serverless Bingo",
+      "shortName": "Bingo",
+      "themeColor": "#1B1446",
+      "backgroundColor": "#1B1446",
+      "description": "Peer-to-peer multiplayer bingo with no server and no sign-up."
+    },
+    "experiments": {
+      "baseUrl": "/serverless-bingo"
+    }
+  }
+}

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Serverless Bingo — Privacy Policy</title>
+<style>
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; max-width: 720px; margin: 0 auto; padding: 24px; line-height: 1.6; color: #1B1446; }
+  h1 { font-size: 1.8rem; } h2 { font-size: 1.2rem; margin-top: 2rem; }
+  code { background: #f1eeff; padding: 1px 4px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<h1>Privacy Policy — Serverless Bingo</h1>
+<p><em>Effective date: 24 December 2026</em></p>
+
+<p>Serverless Bingo ("the app") is a multiplayer bingo game for Android and the web. It has no user accounts and the developer operates no servers for it. This policy explains what data is involved when you play.</p>
+
+<h2>1. Data the developer collects</h2>
+<p>None. The developer does not collect, receive, store, sell or share personal data. There is no sign-up, login, analytics or crash reporting operated by the developer.</p>
+
+<h2>2. Data stored on your device</h2>
+<ul>
+  <li>The display name you type.</li>
+  <li>A randomly generated device key used to sign your game messages (it never leaves your device; a separate public key is derived for each room).</li>
+  <li>Your preferences (auto-mark, haptics) and the most recent room link, so you can rejoin.</li>
+</ul>
+<p>Uninstalling the app (or clearing this website's data in your browser) deletes all of it.</p>
+
+<h2>3. Data shared with other players and public relays</h2>
+<p>To play without a central server, the app sends game messages (your display name, a per-room public key and game moves such as cryptographic commitments and bingo claims) through independent public <a href="https://nostr.com">Nostr</a> relays. These messages are:</p>
+<ul>
+  <li><strong>End-to-end encrypted</strong> with a key that exists only in the room's invite link (in the part of the link after <code>#</code>, which browsers never send to web servers);</li>
+  <li><strong>Signed</strong>, so nobody can impersonate you;</li>
+  <li>Tagged with a request that relays <strong>delete them after 6 hours</strong> (NIP-40). Relays are operated by third parties and may not honour this.</li>
+</ul>
+<p>Relay operators can see encrypted data, timing, the random room tag and your IP address, as with any internet connection. Anyone you give the invite link to can see your display name and game moves in that room.</p>
+
+<h2>4. Advertising</h2>
+<p>The app shows advertisements at the start and end of games. When live ads are enabled, ads are provided by Google (AdMob on Android, AdSense on the web). Google may collect and use device identifiers (such as the Android Advertising ID), IP address and ad-interaction data to serve and measure ads, and will ask for your consent where required by law (e.g. EEA/UK). See <a href="https://policies.google.com/technologies/ads">How Google uses information from sites or apps that use its services</a>. You can reset or opt out of the Advertising ID in your Android settings.</p>
+
+<h2>5. Children</h2>
+<p>The app is not directed at children under 13 and does not knowingly collect data from them.</p>
+
+<h2>6. Security</h2>
+<p>Game randomness uses a commit–reveal protocol so that no player can manipulate cards or draws; every device verifies every message independently. Messages are encrypted with AES-256-GCM and signed with Schnorr (secp256k1) signatures.</p>
+
+<h2>7. Changes and contact</h2>
+<p>Changes will be posted on this page with a new effective date. Questions: open an issue at <a href="https://github.com/manakwadhwa2002/serverless-bingo/issues">github.com/manakwadhwa2002/serverless-bingo</a>.</p>
+</body>
+</html>

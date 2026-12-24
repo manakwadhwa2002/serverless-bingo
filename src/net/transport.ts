@@ -19,4 +19,6 @@ export interface Transport {
 export interface TransportStatus {
   connected: number;
   total: number;
+  /** True once stored history has been delivered (relays sent EOSE, or a short wait passed). */
+  synced?: boolean;
 }

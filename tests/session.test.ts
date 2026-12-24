@@ -599,6 +599,19 @@ describe('audit regressions (abort-to-reroll attacks)', () => {
     expect(guest.view().hostOnline).toBe(false);
   });
 
+  it('a guest who only ever sees the host\'s "leave" is told the host has left', () => {
+    const bus = new MemoryBus();
+    bus.manual = true;
+    const clock = { t: 5_000_000 };
+    const guest = new RoomSession({ transport: bus.join(pkOf(1)), roomId: ROOM, hostPk: pkOf(0), name: 'G', newSeedHex: newSeed, now: () => clock.t });
+    guest.receive(pkOf(0), { v: V, room: ROOM, m: { t: 'leave' } }, clock.t - 60_000);
+    expect(guest.view().hostLeft).toBe(true);
+    expect(guest.view().hostOnline).toBe(false);
+    // a non-host's unknown "leave" is not stored
+    guest.receive(pkOf(5), { v: V, room: ROOM, m: { t: 'leave' } }, clock.t);
+    expect(guest.peers.has(pkOf(5))).toBe(false);
+  });
+
   it('a replayed old "leave" does not override a newer hello', () => {
     const net = makeNet(2);
     const host = net.peers[0];

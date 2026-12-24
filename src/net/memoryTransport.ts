@@ -70,7 +70,7 @@ export class MemoryTransport implements Transport {
   }
 
   status(): TransportStatus {
-    return { connected: 1, total: 1 };
+    return { connected: 1, total: 1, synced: true };
   }
 
   close(): void {

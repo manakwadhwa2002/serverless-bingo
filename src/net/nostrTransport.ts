@@ -22,6 +22,7 @@ export class NostrTransport implements Transport {
   private sub: { close: () => void } | null = null;
   private closed = false;
   private connected = new Set<string>();
+  private synced = false;
   private reopenTimer: ReturnType<typeof setTimeout> | null = null;
   private backoffMs = 2000;
   private opened = 0;
@@ -54,6 +55,12 @@ export class NostrTransport implements Transport {
       onevent: (ev: Event) => {
         this.backoffMs = 2000;
         this.onEvent(ev);
+      },
+      // End of stored history: everything the room had (incl. the host's latest presence) is in.
+      // maxWait caps it so a slow/dead relay can't hold the "is anyone here?" answer hostage.
+      maxWait: 3000,
+      oneose: () => {
+        this.synced = true;
       },
       // nostr-tools drops relays whose first connection failed; when any relay's subscription
       // closes, re-subscribe to all of them with backoff so a flaky start never leaves us deaf.
@@ -142,7 +149,7 @@ export class NostrTransport implements Transport {
     } catch {
       connected = this.connected.size;
     }
-    return { connected, total: this.relays.length };
+    return { connected, total: this.relays.length, synced: this.synced };
   }
 
   close(): void {

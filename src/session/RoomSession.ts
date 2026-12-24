@@ -101,6 +101,8 @@ export interface SessionView {
   hostOnline: boolean;
   /** Time since this session connected (used to decide when "host not found" is final). */
   msSinceOpen: number;
+  /** The host's latest presence message is a "leave": they closed the game. */
+  hostLeft: boolean;
   peers: PeerInfo[];
   round?: RoundState;
   phase: RoundPhase | 'lobby';
@@ -118,7 +120,7 @@ export interface SessionView {
   msLeftInTurn: number;
   myLines: number[][];
   result?: RoundResult;
-  relays: { connected: number; total: number };
+  relays: { connected: number; total: number; synced?: boolean };
   /** Set when the host was caught cheating; the room is over. */
   hostCheated: string | null;
   banned: string[];
@@ -252,6 +254,10 @@ export class RoomSession {
         if (peer && tsMs >= peer.presenceTs) {
           peer.presenceTs = tsMs;
           peer.left = true;
+        } else if (!peer && sender === this.hostPk) {
+          // The host's "leave" replaces their last heartbeat on relays, so a guest opening the link later
+          // may only ever see the leave: remember it, so the guest is told the host has left.
+          this.peers.set(sender, { pk: sender, name: 'The host', lastSeen: tsMs, left: true, joinedAt: now, presenceTs: tsMs });
         }
         break;
       case 'roster':
@@ -953,6 +959,7 @@ export class RoomSession {
       hostPk: this.hostPk,
       hostOnline: this.isHost || (!!host && !host.left && now - host.lastSeen < TIMING.offlineAfterMs),
       msSinceOpen: now - this.openedAt,
+      hostLeft: !this.isHost && !!host?.left,
       peers: this.onlinePeers(now),
       round: rs,
       phase,

@@ -78,7 +78,9 @@ export function RoomScreen({ invite, name, practiceBots, prefs, onPrefs, onExit 
  * or the host closed the app. Replayed history doesn't count as "online", so a stale link can't fake it.
  */
 function HostMissing({ v, width, onExit }: { v: SessionView; width: number; onExit: () => void }) {
-  const searching = v.msSinceOpen < TIMING.hostSearchMs;
+  // Decide as soon as the relays have delivered the room's history (the host's latest heartbeat or
+  // "leave" is in it); the timer is only a fallback.
+  const searching = !v.hostLeft && !v.relays.synced && v.msSinceOpen < TIMING.hostSearchMs;
   const others = v.peers.filter((p) => p.pk !== v.me).length;
   return (
     <View style={{ gap: 16, width, alignSelf: 'center' }}>
@@ -87,8 +89,12 @@ function HostMissing({ v, width, onExit }: { v: SessionView; width: number; onEx
           <Loading text="Connecting to the host…" />
         </Section>
       ) : (
-        <Section title="Game not found">
-          <Text style={s.body}>The host of this game isn't online, so it can't start. The invite link may be old, or the game has ended.</Text>
+        <Section title={v.hostLeft ? 'The host has left the game' : 'Game not found'}>
+          <Text style={s.body}>
+            {v.hostLeft
+              ? "The host closed this game, so it can't start. Ask them for a new invite link."
+              : "The host of this game isn't online, so it can't start. The invite link may be old, or the game has ended."}
+          </Text>
           {others > 0 && (
             <Text style={s.dim}>
               {others} other player{others > 1 ? 's are' : ' is'} here waiting too.

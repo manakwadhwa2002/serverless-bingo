@@ -11,6 +11,7 @@ import { Prefs } from '../lib/storage';
 import { BingoCard } from './BingoCard';
 import { Button, Chip, Loading, RelayDot, Section } from './components';
 import { colors, radius } from './theme';
+import { TIMING } from '../config';
 import { useRoom } from './useRoom';
 
 interface Props {
@@ -57,12 +58,45 @@ export function RoomScreen({ invite, name, practiceBots, prefs, onPrefs, onExit 
   return (
     <View style={{ flex: 1 }}>
       <Shell onBack={exit} title={practiceBots ? 'Practice game' : `Room ${invite.roomId.slice(0, 6)}`} right={practiceBots ? undefined : <RelayDot {...v.relays} />}>
-        <RoomBody session={session} v={v} invite={invite} practice={practiceBots > 0} width={contentWidth} prefs={prefs} onPrefs={onPrefs} toast={showToast} />
+        {!practiceBots && !v.isHost && !v.round && !v.hostOnline ? (
+          <HostMissing v={v} width={contentWidth} onExit={exit} />
+        ) : (
+          <RoomBody session={session} v={v} invite={invite} practice={practiceBots > 0} width={contentWidth} prefs={prefs} onPrefs={onPrefs} toast={showToast} />
+        )}
       </Shell>
       {toast && (
         <View style={s.toast} accessibilityLiveRegion="polite" pointerEvents="none">
           <Text style={s.toastText}>{toast}</Text>
         </View>
+      )}
+    </View>
+  );
+}
+
+/**
+ * A guest opened a link but the host isn't sending live heartbeats: the link is old, the game ended,
+ * or the host closed the app. Replayed history doesn't count as "online", so a stale link can't fake it.
+ */
+function HostMissing({ v, width, onExit }: { v: SessionView; width: number; onExit: () => void }) {
+  const searching = v.msSinceOpen < TIMING.hostSearchMs;
+  const others = v.peers.filter((p) => p.pk !== v.me).length;
+  return (
+    <View style={{ gap: 16, width, alignSelf: 'center' }}>
+      {searching ? (
+        <Section title="Looking for the game">
+          <Loading text="Connecting to the host…" />
+        </Section>
+      ) : (
+        <Section title="Game not found">
+          <Text style={s.body}>The host of this game isn't online, so it can't start. The invite link may be old, or the game has ended.</Text>
+          {others > 0 && (
+            <Text style={s.dim}>
+              {others} other player{others > 1 ? 's are' : ' is'} here waiting too.
+            </Text>
+          )}
+          <Text style={s.dim}>If the host comes back, this screen switches to the game automatically.</Text>
+          <Button title="Back to menu" onPress={onExit} />
+        </Section>
       )}
     </View>
   );

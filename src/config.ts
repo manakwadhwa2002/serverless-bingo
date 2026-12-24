@@ -28,6 +28,8 @@ export const EVENT_TTL_SECONDS = 6 * 60 * 60;
 export const TIMING = {
   /** Presence heartbeat. */
   helloEveryMs: 8000,
+  /** A guest who hasn't heard a live host heartbeat this long after joining is told the game isn't there. */
+  hostSearchMs: 15000,
   /** Peer counts as offline after this long without any message. */
   offlineAfterMs: 30000,
   /** Re-broadcast own messages for the current round (covers events a relay dropped). */

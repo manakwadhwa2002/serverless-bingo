@@ -579,6 +579,26 @@ describe('audit regressions (abort-to-reroll attacks)', () => {
     expect(order.indexOf(net.peers[1].me)).toBeLessThan(order.indexOf(sybil));
   });
 
+  it('a guest on an old link does not see the host as online from replayed history', () => {
+    const bus = new MemoryBus();
+    bus.manual = true;
+    const clock = { t: 5_000_000 };
+    const host = pkOf(0);
+    const guest = new RoomSession({ transport: bus.join(pkOf(1)), roomId: ROOM, hostPk: host, name: 'G', newSeedHex: newSeed, now: () => clock.t });
+    expect(guest.view().hostOnline).toBe(false);
+    // the host's last heartbeat, replayed from relay history, is an hour old
+    guest.receive(host, { v: V, room: ROOM, m: { t: 'hello', name: 'Host' } }, clock.t - 3600_000);
+    expect(guest.view().hostOnline).toBe(false);
+    clock.t += TIMING.hostSearchMs;
+    expect(guest.view().msSinceOpen).toBeGreaterThanOrEqual(TIMING.hostSearchMs);
+    // a live heartbeat flips it
+    guest.receive(host, { v: V, room: ROOM, m: { t: 'hello', name: 'Host' } }, clock.t);
+    expect(guest.view().hostOnline).toBe(true);
+    // ...and a later "leave" (the host closed the game) flips it back
+    guest.receive(host, { v: V, room: ROOM, m: { t: 'leave' } }, clock.t + 1);
+    expect(guest.view().hostOnline).toBe(false);
+  });
+
   it('a replayed old "leave" does not override a newer hello', () => {
     const net = makeNet(2);
     const host = net.peers[0];

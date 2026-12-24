@@ -57,7 +57,7 @@ Run lint and typecheck before declaring any task done.
 | Android | `npm run android:keystore` (once) · `android:prebuild` · `android:aab` · `android:apk`; copies kept in `release/` (gitignored) |
 | Device testing | dev client (`expo-dev-client`): debug APK once, then `adb reverse tcp:8081 tcp:8081` + `npx expo start --dev-client`. **No release builds unless the user asks.** |
 | Signing | `keystore/upload.keystore` + `keystore/keystore.properties` (gitignored), wired by `plugins/withReleaseSigning.js` |
-| Live network tests | `npm run smoke:relays` (3 Node peers over public Nostr relays) · `npm run e2e:web -- <baseUrl> <outDir>` (2 headless Chrome players) |
+| Live network tests | `npm run smoke:relays` (3 Node peers over public Nostr relays) · `npm run e2e:web -- <baseUrl> <outDir>` (2 headless Chrome players) · `node scripts/e2e-stale-link.mjs <baseUrl>` (old invite → "Game not found") |
 | Game rules | engine `src/engine/card.ts` + `turns.ts`, tie-break `fairness.ts`, game phase in `RoomSession.ts` (`onGame`/`recompute`/`maybeFinish`/`autoPlay`), rules text `src/ui/InfoScreens.tsx`, bots in `src/ui/useRoom.ts` |
 | P2P code | transport `src/net/`, replicated state machine `src/session/RoomSession.ts`, fairness `src/engine/fairness.ts`, simulations `tests/session.test.ts` (in-memory bus: `src/net/memoryTransport.ts`) |
 | Ads | abstraction `src/ads/AdProvider.tsx`, config/IDs `src/ads/config.ts` (`ADS_MODE`), placements `game_start` / `game_end` |

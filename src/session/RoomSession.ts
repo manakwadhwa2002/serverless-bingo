@@ -99,6 +99,8 @@ export interface SessionView {
   isHost: boolean;
   hostPk: string;
   hostOnline: boolean;
+  /** Time since this session connected (used to decide when "host not found" is final). */
+  msSinceOpen: number;
   peers: PeerInfo[];
   round?: RoundState;
   phase: RoundPhase | 'lobby';
@@ -165,6 +167,7 @@ export class RoomSession {
   notices: string[] = [];
   private lastPrune = 0;
   lastSettings: RoundSettings | null = null;
+  private openedAt: number;
 
   constructor(opts: SessionOptions) {
     this.transport = opts.transport;
@@ -178,6 +181,7 @@ export class RoomSession {
     this.seeds = opts.seeds ?? { get: (r) => mem.get(r), set: (r, s) => void mem.set(r, s) };
     this.minPlayers = opts.minPlayers ?? MIN_PLAYERS;
     this.autoReady = !!opts.autoReady;
+    this.openedAt = this.now();
     this.unsub = this.transport.subscribe((sender, raw, ts) => this.receive(sender, raw, ts));
     this.sendHello();
   }
@@ -948,6 +952,7 @@ export class RoomSession {
       isHost: this.isHost,
       hostPk: this.hostPk,
       hostOnline: this.isHost || (!!host && !host.left && now - host.lastSeen < TIMING.offlineAfterMs),
+      msSinceOpen: now - this.openedAt,
       peers: this.onlinePeers(now),
       round: rs,
       phase,

@@ -1,23 +1,29 @@
-import { HashRng } from './rng';
-import { Card, GridSize, generateCard, generateDrawOrder } from './card';
-import { PatternId, completionIndex } from './patterns';
+import { HashRng, shuffle } from './rng';
+import { GridSize } from './card';
 import { bytesToHex, sha256Bytes, sha256Hex } from './hash';
 
 /**
- * Commit–reveal randomness.
- * 1. Every player picks a secret 32-byte seed and broadcasts commit = H(domain|room|round|pubkey|seed).
- * 2. Only after every commit is known does anyone reveal. Each reveal carries the hash of the full
- *    commit set, so a player who sent different commits to different peers is detected.
- * 3. The combined seed is H(all seeds ordered by pubkey). No player can choose it, because their
- *    seed was fixed (committed) before they saw anyone else's.
+ * Commit–reveal randomness (used for the turn order and tie-breaks).
+ * 1. Every player picks a secret 32-byte seed and broadcasts commit = H(domain|room|round|pubkey|seed),
+ *    together with a commitment to their (secret) card.
+ * 2. Only after every commit is known does anyone reveal their seed. Each reveal carries the hash of the
+ *    full commit set, so a player who sent different commits to different peers is detected.
+ * 3. The combined seed is H(all seeds ordered by pubkey). No player can choose it.
+ * Cards stay secret until a player claims BINGO; the claim reveals the card, and every peer checks it
+ * against the card commitment made before the game started.
  */
 export function commitFor(seedHex: string, pubkey: string, roomId: string, round: number): string {
   return sha256Hex(`sbingo/commit/v1|${roomId}|${round}|${pubkey}|${seedHex}`);
 }
 
+export function cardCommitFor(cells: number[], saltHex: string, pubkey: string, roomId: string, round: number): string {
+  return sha256Hex(`sbingo/card/v1|${roomId}|${round}|${pubkey}|${cells.join(',')}|${saltHex}`);
+}
+
+/** commits[pk] is "seedCommit:cardCommit". */
 export function commitSetHash(commits: Record<string, string>): string {
   const keys = Object.keys(commits).sort();
-  return sha256Hex('sbingo/commitset/v1|' + keys.map((k) => `${k}:${commits[k]}`).join(','));
+  return sha256Hex('sbingo/commitset/v2|' + keys.map((k) => `${k}:${commits[k]}`).join(','));
 }
 
 export function combineSeeds(reveals: Record<string, string>, roomId: string, round: number): Uint8Array {
@@ -27,30 +33,24 @@ export function combineSeeds(reveals: Record<string, string>, roomId: string, ro
 
 export interface RoundSettings {
   size: GridSize;
-  pattern: PatternId;
+  /** Time each player has to cut a number on their turn. */
   callMs: number;
 }
 
 export interface DerivedRound {
   seedHex: string;
-  order: number[];
-  cards: Record<string, Card>;
-  completion: Record<string, number>;
-  /** Index in `order` of the call that produces the first bingo. */
-  winIndex: number;
-  /** Every player whose card completes on that call (ties share the win). */
-  winners: string[];
+  /** Turn order (a fair shuffle of the players). */
+  order: string[];
 }
 
-export function deriveRound(combined: Uint8Array, settings: RoundSettings, players: string[]): DerivedRound {
-  const order = generateDrawOrder(settings.size, new HashRng(combined, 'draw'));
-  const cards: Record<string, Card> = {};
-  const completion: Record<string, number> = {};
-  for (const pk of players) {
-    cards[pk] = generateCard(settings.size, new HashRng(combined, 'card:' + pk));
-    completion[pk] = completionIndex(cards[pk], order, settings.pattern);
-  }
-  const winIndex = Math.min(...players.map((pk) => completion[pk]));
-  const winners = players.filter((pk) => completion[pk] === winIndex).sort();
-  return { seedHex: bytesToHex(combined), order, cards, completion, winIndex, winners };
+export function deriveRound(combined: Uint8Array, players: string[]): DerivedRound {
+  const order = shuffle([...players].sort(), new HashRng(combined, 'order'));
+  return { seedHex: bytesToHex(combined), order };
+}
+
+/** Fair tie-break between players who completed on the same cut: derived from the shared seed, so nobody can bias it. */
+export function tieBreak(seedHex: string, slot: number, tied: string[]): string {
+  const sorted = [...tied].sort();
+  const rng = new HashRng(sha256Bytes(seedHex), `tie:${slot}`);
+  return sorted[rng.int(sorted.length)];
 }

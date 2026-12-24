@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { HashRng, shuffle } from '../src/engine/rng';
-import { columnOf, FREE, generateCard, generateDrawOrder, GridSize, maxNumber } from '../src/engine/card';
-import { completionIndex, isComplete, PATTERNS, patternVariants } from '../src/engine/patterns';
-import { combineSeeds, commitFor, commitSetHash, deriveRound } from '../src/engine/fairness';
+import { allLines, Card, completionIndex, GridSize, hasBingo, isValidCard, lettersFor, lineCount, randomCard, suggestNumber, targetLines } from '../src/engine/card';
+import { cardCommitFor, combineSeeds, commitFor, commitSetHash, deriveRound, tieBreak } from '../src/engine/fairness';
+import { deriveTurns } from '../src/engine/turns';
 import { parseEnvelope, sanitizeName } from '../src/engine/protocol';
 import { fromBase64Url, toBase64Url, utf8ToBytes } from '../src/engine/hash';
 
@@ -34,69 +34,128 @@ describe('rng', () => {
   });
 });
 
-describe('cards', () => {
+describe('cards and lines', () => {
+  const ident = (size: GridSize): Card => ({ size, cells: [...Array(size * size)].map((_, i) => i + 1) });
+
   for (const size of [3, 4, 5] as GridSize[]) {
-    it(`${size}x${size} card follows column ranges, unique numbers`, () => {
-      for (let k = 0; k < 200; k++) {
-        const card = generateCard(size, new HashRng(seed('c' + k), 'card'));
-        expect(card.cells.length).toBe(size * size);
-        const nums = card.cells.filter((n) => n !== FREE);
-        expect(new Set(nums).size).toBe(nums.length);
-        card.cells.forEach((n, idx) => {
-          if (n === FREE) {
-            expect(size).toBe(5);
-            expect(idx).toBe(12);
-            return;
-          }
-          expect(columnOf(n)).toBe(idx % size);
-          expect(n).toBeGreaterThanOrEqual(1);
-          expect(n).toBeLessThanOrEqual(maxNumber(size));
-        });
-        if (size === 5) expect(card.cells[12]).toBe(FREE);
+    it(`${size}x${size} random card is a permutation of 1..${size * size}`, () => {
+      for (let k = 0; k < 50; k++) {
+        const card = randomCard(size, new HashRng(seed('c' + k), 'card'));
+        expect([...card.cells].sort((a, b) => a - b)).toEqual(ident(size).cells);
+        expect(isValidCard(size, card.cells)).toBe(true);
       }
     });
-    it(`${size}x${size} draw order is a full permutation`, () => {
-      const order = generateDrawOrder(size, new HashRng(seed('d'), 'draw'));
-      expect([...order].sort((a, b) => a - b)).toEqual([...Array(maxNumber(size))].map((_, i) => i + 1));
+    it(`${size}x${size} has ${2 * size + 2} lines and needs ${size} to win`, () => {
+      expect(allLines(size).length).toBe(2 * size + 2);
+      expect(targetLines(size)).toBe(size);
+      expect(lettersFor(size)).toBe('BINGO'.slice(0, size));
     });
   }
+
+  it('rejects malformed cards', () => {
+    expect(isValidCard(5, [...Array(25)].map(() => 1))).toBe(false);
+    expect(isValidCard(5, [...Array(24)].map((_, i) => i + 1))).toBe(false);
+    expect(isValidCard(3, [1, 2, 3, 4, 5, 6, 7, 8, 10])).toBe(false);
+    expect(isValidCard(3, [1, 2, 3, 4, 5, 6, 7, 8, 9.5])).toBe(false);
+    expect(isValidCard(3, 'nope')).toBe(false);
+  });
+
+  it('counts rows, columns and diagonals', () => {
+    const c = ident(5);
+    expect(lineCount(c, new Set([1, 2, 3, 4, 5]))).toBe(1); // top row
+    expect(lineCount(c, new Set([1, 6, 11, 16, 21]))).toBe(1); // first column
+    expect(lineCount(c, new Set([1, 7, 13, 19, 25]))).toBe(1); // diagonal
+    expect(lineCount(c, new Set([5, 9, 13, 17, 21]))).toBe(1); // anti-diagonal
+    expect(lineCount(c, new Set([1, 2, 3, 4]))).toBe(0);
+    // Row 1 + column 1 + diagonal share cell 1: 3 lines with 13 cuts.
+    expect(lineCount(c, new Set([1, 2, 3, 4, 5, 6, 11, 16, 21, 7, 13, 19, 25]))).toBe(3);
+    expect(lineCount(c, new Set(c.cells))).toBe(12);
+  });
+
+  it('completionIndex matches brute force', () => {
+    for (let k = 0; k < 50; k++) {
+      const card = randomCard(5, new HashRng(seed('p' + k), 'card'));
+      const seq = shuffle(ident(5).cells, new HashRng(seed('p' + k), 'seq'));
+      let brute = -1;
+      const cut = new Set<number>();
+      for (let i = 0; i < seq.length; i++) {
+        cut.add(seq[i]);
+        if (hasBingo(card, cut)) {
+          brute = i;
+          break;
+        }
+      }
+      expect(completionIndex(card, seq)).toBe(brute);
+    }
+  });
+
+  it('5 lines need at least 13 cuts on 5x5', () => {
+    for (let k = 0; k < 200; k++) {
+      const card = randomCard(5, new HashRng(seed('m' + k), 'card'));
+      const seq = shuffle(ident(5).cells, new HashRng(seed('m' + k), 'seq'));
+      const i = completionIndex(card, seq);
+      expect(i + 1).toBeGreaterThanOrEqual(13);
+    }
+  });
+
+  it('suggestNumber prefers finishing a line and never repeats a cut', () => {
+    const c = ident(5);
+    expect(suggestNumber(c, new Set([1, 2, 3, 4]))).toBe(5);
+    expect(suggestNumber(c, new Set(c.cells))).toBeNull();
+  });
 });
 
-describe('patterns', () => {
-  it('variant counts', () => {
-    expect(patternVariants(5, 'line').length).toBe(12);
-    expect(patternVariants(3, 'line').length).toBe(8);
-    expect(patternVariants(5, 'frame')[0].length).toBe(16);
-    expect(patternVariants(5, 'x')[0].length).toBe(9);
-    expect(patternVariants(4, 'x')[0].length).toBe(8);
-    expect(patternVariants(5, 'blackout')[0].length).toBe(25);
+describe('turn derivation', () => {
+  const order = ['A', 'B', 'C'];
+  const base = { order, maxN: 9, out: new Set<string>(), skipArmed: () => false };
+
+  it('follows the order and stops at the open turn', () => {
+    const t = deriveTurns({ ...base, calls: { 0: { 0: 5 }, 1: { 0: 3 } } });
+    expect(t.sequence.map((c) => [c.n, c.by])).toEqual([
+      [5, 'A'],
+      [3, 'B'],
+    ]);
+    expect(t.slot).toBe(2);
+    expect(t.caller).toBe('C');
   });
 
-  it('completionIndex matches brute-force simulation for every pattern', () => {
-    for (const size of [3, 4, 5] as GridSize[])
-      for (const p of PATTERNS)
-        for (let k = 0; k < 30; k++) {
-          const card = generateCard(size, new HashRng(seed('p' + k), 'card'));
-          const order = generateDrawOrder(size, new HashRng(seed('p' + k), 'draw'));
-          const ci = completionIndex(card, order, p.id);
-          const called = new Set<number>();
-          let brute = -1;
-          for (let i = 0; i < order.length; i++) {
-            called.add(order[i]);
-            if (isComplete(card, called, p.id)) {
-              brute = i;
-              break;
-            }
-          }
-          expect(ci).toBe(brute);
-        }
+  it('a call for a later slot waits for earlier slots', () => {
+    const t = deriveTurns({ ...base, calls: { 1: { 0: 3 } } });
+    expect(t.sequence).toEqual([]);
+    expect(t.caller).toBe('A');
   });
 
-  it('free centre counts toward lines on 5x5', () => {
-    const card = { size: 5 as GridSize, cells: [...Array(25)].map((_, i) => (i === 12 ? FREE : (i % 5) * 15 + Math.floor(i / 5) + 1)) };
-    const middleRow = [10, 11, 13, 14].map((i) => card.cells[i]);
-    expect(isComplete(card, new Set(middleRow), 'line')).toBe(true);
-    expect(isComplete(card, new Set(middleRow.slice(1)), 'line')).toBe(false);
+  it('a number already cut is replaced by the next attempt', () => {
+    const t = deriveTurns({ ...base, calls: { 0: { 0: 5 }, 1: { 0: 5, 1: 7 } } });
+    expect(t.sequence.map((c) => c.n)).toEqual([5, 7]);
+  });
+
+  it('skips are only applied when armed, and a real call beats a skip', () => {
+    const t1 = deriveTurns({ ...base, calls: { 0: { 0: 1 } }, skipArmed: (s) => s === 1 });
+    expect(t1.caller).toBe('C');
+    const t2 = deriveTurns({ ...base, calls: { 0: { 0: 1 }, 1: { 0: 2 } }, skipArmed: (s) => s === 1 });
+    expect(t2.sequence.map((c) => c.by)).toEqual(['A', 'B']);
+  });
+
+  it('players who are out are skipped', () => {
+    const t = deriveTurns({ ...base, calls: { 0: { 0: 1 } }, out: new Set(['B']) });
+    expect(t.caller).toBe('C');
+    expect(t.slot).toBe(2);
+  });
+
+  it('is independent of message arrival order', () => {
+    const a = deriveTurns({ ...base, calls: { 2: { 0: 4 }, 0: { 1: 9, 0: 1 }, 1: { 0: 2 } } });
+    const b = deriveTurns({ ...base, calls: { 0: { 0: 1, 1: 9 }, 1: { 0: 2 }, 2: { 0: 4 } } });
+    expect(a).toEqual(b);
+    expect(a.sequence.map((c) => c.n)).toEqual([1, 2, 4]);
+  });
+
+  it('ends when every number is cut', () => {
+    const calls: Record<number, Record<number, number>> = {};
+    for (let i = 0; i < 9; i++) calls[i] = { 0: i + 1 };
+    const t = deriveTurns({ ...base, calls });
+    expect(t.allCut).toBe(true);
+    expect(t.caller).toBeNull();
   });
 });
 
@@ -108,43 +167,63 @@ describe('fairness', () => {
     expect(combineSeeds({ ...reveals, bb: '03'.repeat(32) }, 'room', 1)).not.toEqual(s1);
     expect(combineSeeds(reveals, 'room', 2)).not.toEqual(s1);
     expect(combineSeeds(reveals, 'other', 1)).not.toEqual(s1);
-    const settings = { size: 5 as const, pattern: 'line' as const, callMs: 5000 };
-    const d1 = deriveRound(s1, settings, ['aa', 'bb']);
-    const d2 = deriveRound(s1, settings, ['bb', 'aa']);
+    const d1 = deriveRound(s1, ['aa', 'bb']);
+    const d2 = deriveRound(s1, ['bb', 'aa']);
     expect(d2.order).toEqual(d1.order);
-    expect(d2.cards).toEqual(d1.cards);
-    expect(d2.winners).toEqual(d1.winners);
-    expect(d1.winners.every((w) => d1.completion[w] === d1.winIndex)).toBe(true);
   });
 
-  it('commit binds seed, player, room and round', () => {
+  it('turn order is a fair shuffle (every player starts ~equally often)', () => {
+    const firsts: Record<string, number> = { a: 0, b: 0, c: 0, d: 0 };
+    for (let k = 0; k < 4000; k++) firsts[deriveRound(seed('o' + k), ['a', 'b', 'c', 'd']).order[0]]++;
+    for (const v of Object.values(firsts)) expect(Math.abs(v - 1000)).toBeLessThan(120);
+  });
+
+  it('tie-break is deterministic, order independent, and fair', () => {
+    const hex = 'ab'.repeat(32);
+    expect(tieBreak(hex, 7, ['x', 'y'])).toBe(tieBreak(hex, 7, ['y', 'x']));
+    const wins: Record<string, number> = { x: 0, y: 0 };
+    for (let s = 0; s < 4000; s++) wins[tieBreak(hex, s, ['x', 'y'])]++;
+    expect(Math.abs(wins.x - 2000)).toBeLessThan(150);
+  });
+
+  it('commit binds seed, player, room and round; card commit binds the card', () => {
     const c = commitFor('ab'.repeat(32), 'pk', 'room', 1);
     expect(commitFor('ab'.repeat(32), 'pk', 'room', 1)).toBe(c);
     expect(commitFor('ac'.repeat(32), 'pk', 'room', 1)).not.toBe(c);
     expect(commitFor('ab'.repeat(32), 'pk2', 'room', 1)).not.toBe(c);
     expect(commitFor('ab'.repeat(32), 'pk', 'room', 2)).not.toBe(c);
     expect(commitSetHash({ a: '1', b: '2' })).toBe(commitSetHash({ b: '2', a: '1' }));
+    const salt = 'cd'.repeat(32);
+    const cc = cardCommitFor([1, 2, 3, 4, 5, 6, 7, 8, 9], salt, 'pk', 'room', 1);
+    expect(cardCommitFor([2, 1, 3, 4, 5, 6, 7, 8, 9], salt, 'pk', 'room', 1)).not.toBe(cc);
+    expect(cardCommitFor([1, 2, 3, 4, 5, 6, 7, 8, 9], 'ce'.repeat(32), 'pk', 'room', 1)).not.toBe(cc);
   });
 });
 
 describe('protocol validation', () => {
   const pk = 'a'.repeat(64);
   it('rejects wrong room/version and malformed fields', () => {
-    expect(parseEnvelope({ v: 1, room: 'r', m: { t: 'hello', name: 'Ann' } }, 'r')).toEqual({ t: 'hello', name: 'Ann' });
-    expect(parseEnvelope({ v: 1, room: 'x', m: { t: 'hello', name: 'Ann' } }, 'r')).toBeNull();
-    expect(parseEnvelope({ v: 2, room: 'r', m: { t: 'hello', name: 'Ann' } }, 'r')).toBeNull();
-    expect(parseEnvelope({ v: 1, room: 'r', m: { t: 'claim', round: 1, i: -1 } }, 'r')).toBeNull();
-    expect(parseEnvelope({ v: 1, room: 'r', m: { t: 'claim', round: 1.5, i: 1 } }, 'r')).toBeNull();
-    expect(parseEnvelope({ v: 1, room: 'r', m: { t: 'commit', round: 1, rh: 'zz', c: pk } }, 'r')).toBeNull();
-    expect(parseEnvelope({ v: 1, room: 'r', m: { t: 'nuke' } }, 'r')).toBeNull();
+    const env = (m: any, v = 2, room = 'r') => parseEnvelope({ v, room, m }, 'r');
+    expect(env({ t: 'hello', name: 'Ann' })).toEqual({ t: 'hello', name: 'Ann' });
+    expect(env({ t: 'hello', name: 'Ann' }, 2, 'x')).toBeNull();
+    expect(env({ t: 'hello', name: 'Ann' }, 1)).toBeNull();
+    expect(env({ t: 'call', round: 1, slot: 0, v: 0, n: 5 })).toEqual({ t: 'call', round: 1, slot: 0, v: 0, n: 5 });
+    expect(env({ t: 'call', round: 1, slot: -1, v: 0, n: 5 })).toBeNull();
+    expect(env({ t: 'call', round: 1, slot: 0, v: 0, n: 26 })).toBeNull();
+    expect(env({ t: 'call', round: 1, slot: 0, v: 0, n: 0 })).toBeNull();
+    expect(env({ t: 'call', round: 1.5, slot: 0, v: 0, n: 1 })).toBeNull();
+    expect(env({ t: 'bingo', round: 1, cells: [1, 2, 'x'], salt: pk })).toBeNull();
+    expect(env({ t: 'bingo', round: 1, cells: [...Array(30)].map(() => 1), salt: pk })).toBeNull();
+    expect(env({ t: 'commit', round: 1, rh: pk, c: pk })).toBeNull(); // missing card commitment
+    expect(env({ t: 'commit', round: 1, rh: 'zz', c: pk, cc: pk })).toBeNull();
+    expect(env({ t: 'nuke' })).toBeNull();
     expect(parseEnvelope(null, 'r')).toBeNull();
-    const roster = (players: any[], settings: any = { size: 5, pattern: 'line', callMs: 5000 }) =>
-      parseEnvelope({ v: 1, room: 'r', m: { t: 'roster', round: 1, players, settings, removed: [] } }, 'r');
+    const roster = (players: any[], settings: any = { size: 5, callMs: 20000 }) => env({ t: 'roster', round: 1, players, settings, removed: [] });
     expect(roster([{ pk, name: 'A' }])).not.toBeNull();
     expect(roster([{ pk, name: 'A' }, { pk, name: 'B' }])).toBeNull(); // duplicate
     expect(roster([...Array(6)].map((_, i) => ({ pk: String(i).repeat(64), name: 'P' })))).toBeNull(); // > 5
-    expect(roster([{ pk, name: 'A' }], { size: 6, pattern: 'line', callMs: 5000 })).toBeNull();
-    expect(roster([{ pk, name: 'A' }], { size: 5, pattern: 'line', callMs: 1 })).toBeNull();
+    expect(roster([{ pk, name: 'A' }], { size: 6, callMs: 20000 })).toBeNull();
+    expect(roster([{ pk, name: 'A' }], { size: 5, callMs: 1 })).toBeNull();
   });
 
   it('sanitizes names', () => {

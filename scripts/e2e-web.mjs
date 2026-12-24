@@ -36,36 +36,51 @@ console.log('bob visible to host after', Date.now() - t0, 'ms');
 await shot(A, '02-lobby-host');
 await shot(B, '03-lobby-guest');
 await A.getByRole('radio', { name: /3 by 3/ }).click();
-await A.getByRole('radio', { name: /Four corners/ }).click();
-await A.getByText('Fast 3s').click();
+await A.getByRole('radio', { name: /10 seconds per turn/ }).click();
 await A.getByRole('button', { name: /Start game/ }).click();
 
-let shotTaken = false;
+const shots = new Set();
 const deadline = Date.now() + 240000;
 let done = [false, false];
+const results = [];
 while (Date.now() < deadline && !(done[0] && done[1])) {
   for (const [i, p] of [A, B].entries()) {
     await closeAds(p);
-    if (!shotTaken && (await p.getByLabel('Call bingo').count())) {
-      await p.waitForTimeout(8000);
-      await closeAds(p);
-      await shot(p, '04-playing-' + i);
-      if (i === 1) shotTaken = true;
+    const ready = p.getByRole('button', { name: 'Ready', exact: true });
+    if (await ready.count()) {
+      if (!shots.has('arrange' + i)) {
+        shots.add('arrange' + i);
+        await shot(p, '04-arrange-' + i);
+      }
+      await ready.click().catch(() => {});
     }
-    // try BINGO each loop; the app refuses locally if not complete
-    if (await p.getByLabel('Call bingo').count()) await p.getByLabel('Call bingo').click().catch(() => {});
-    const over = await p.getByText(/Game over|You won|share the win/).count();
+    if (await p.getByText(/^Your turn/).count()) {
+      // cut the first number that isn't cut yet (cells are labelled with just the number until cut)
+      const cell = p.getByRole('button', { name: /^\d+$/ }).first();
+      if (await cell.count()) await cell.click().catch(() => {});
+      if (!shots.has('play' + i)) {
+        shots.add('play' + i);
+        await p.waitForTimeout(300);
+        await shot(p, '05-playing-' + i);
+      }
+    }
+    const over = await p.getByText(/Game over|You won/).count();
     if (over && !done[i]) {
       done[i] = true;
       await p.waitForTimeout(500);
-      await shot(p, '05-result-' + i);
-      console.log(['Alice', 'Bob'][i], 'sees:', (await p.getByText(/Winner:|Shared win:/).first().innerText()).replace(/\n/g, ' '));
+      await shot(p, '06-result-' + i);
+      const w = (await p.getByText(/^Winner:/).first().innerText()).replace(/\n/g, ' ');
+      results.push(w);
+      console.log(['Alice', 'Bob'][i], 'sees:', w);
     }
   }
-  await A.waitForTimeout(700);
+  await A.waitForTimeout(400);
 }
+const agree = results.length === 2 && results[0] === results[1];
+console.log('both clients agree on the winner:', agree);
 await A.waitForTimeout(3500);
-await shot(A, '06-end-ad');
-console.log(done[0] && done[1] ? 'E2E PASSED' : 'E2E FAILED (timeout)');
+await shot(A, '07-end-ad');
+const ok = done[0] && done[1] && agree;
+console.log(ok ? 'E2E PASSED' : 'E2E FAILED');
 await browser.close();
-process.exit(done[0] && done[1] ? 0 : 1);
+process.exit(ok ? 0 : 1);

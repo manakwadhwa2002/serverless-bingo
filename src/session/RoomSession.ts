@@ -1,14 +1,16 @@
 import { TIMING } from '../config';
-import { Card } from '../engine/card';
-import { combineSeeds, commitFor, commitSetHash, deriveRound, DerivedRound, RoundSettings } from '../engine/fairness';
-import { sha256Hex } from '../engine/hash';
-import { isComplete } from '../engine/patterns';
+import { Card, completedLines, completionIndex, GridSize, isValidCard, maxNumber, randomCard, suggestNumber } from '../engine/card';
+import { cardCommitFor, combineSeeds, commitFor, commitSetHash, deriveRound, DerivedRound, RoundSettings, tieBreak } from '../engine/fairness';
+import { hexToBytes, sha256Hex } from '../engine/hash';
 import { Envelope, MAX_PLAYERS, Message, MIN_PLAYERS, parseEnvelope, PROTOCOL_VERSION, RosterPlayer, rosterHash } from '../engine/protocol';
+import { HashRng } from '../engine/rng';
+import { Cut, deriveTurns, ownerOf, TurnState } from '../engine/turns';
 import type { Transport } from '../net/transport';
 
 export type RoundPhase = 'committing' | 'revealing' | 'countdown' | 'playing' | 'finished' | 'aborted';
 
 type RosterMsg = Extract<Message, { t: 'roster' }>;
+type GameMsg = Extract<Message, { t: 'call' | 'skip' | 'bingo' | 'resign' }>;
 
 export interface PeerInfo {
   pk: string;
@@ -20,6 +22,18 @@ export interface PeerInfo {
   presenceTs: number;
 }
 
+export interface RoundResult {
+  /** The single winner, or null if nobody could win (everyone else left, etc.). */
+  winner: string | null;
+  reason: 'single' | 'caller' | 'random' | 'lastStanding' | 'none';
+  /** Everyone whose card completed on the winning cut. */
+  tied: string[];
+  /** Index into the cut sequence of the winning cut, and who cut it. */
+  index: number;
+  caller: string | null;
+  n: number | null;
+}
+
 export interface RoundState {
   round: number;
   players: RosterPlayer[];
@@ -27,25 +41,43 @@ export interface RoundState {
   removed: string[];
   rh: string;
   rosterAt: number;
-  rosterTs: number;
+  /** commits[pk] = "seedCommit:cardCommit" */
   commits: Record<string, string>;
   reveals: Record<string, string>;
-  revealTs: Record<string, number>;
   ch?: string;
   commitsDoneAt?: number;
   derived?: DerivedRound;
+  /** Local time the first turn opens. */
   startAt?: number;
-  finished?: { reason: 'claim' | 'auto'; claimedBy: string[]; atIndex: number };
+  // ---- game (turn-based) state, all derived from signed messages
+  calls: Record<number, Record<number, number>>;
+  skips: Record<number, number>;
+  /** Players who resigned or were disqualified. */
+  out: Set<string>;
+  disqualified: Set<string>;
+  claims: Record<string, number[]>;
+  validClaims: Record<string, number>;
+  firstValidClaimAt?: number;
+  slotOpenedAt: Record<number, number>;
+  turns?: TurnState;
+  pendingGame: { sender: string; msg: GameMsg }[];
+  finished?: RoundResult;
   aborted?: { reason: string; blame: string[]; tentative?: boolean };
-  falseClaims: string[];
-  pendingClaims: { pk: string; i: number }[];
-  heldReveals: { sender: string; msg: Extract<Message, { t: 'reveal' }>; ts: number }[];
+  heldReveals: { sender: string; msg: Extract<Message, { t: 'reveal' }> }[];
   warnings: string[];
 }
 
+/** Per-round secrets (seed, card, salt) persisted so an app restart can still reveal/claim. */
 export interface SeedStore {
   get(round: number): string | undefined;
-  set(round: number, seedHex: string): void;
+  set(round: number, value: string): void;
+}
+
+interface MySecrets {
+  seed: string;
+  salt: string;
+  cells: number[];
+  ready: boolean;
 }
 
 export interface SessionOptions {
@@ -58,6 +90,8 @@ export interface SessionOptions {
   seeds?: SeedStore;
   /** Practice mode allows a host to start alone (bots join via the same protocol). */
   minPlayers?: number;
+  /** Lock in the (random or stored) card immediately when a round starts: bots and tests. */
+  autoReady?: boolean;
 }
 
 export interface SessionView {
@@ -70,11 +104,18 @@ export interface SessionView {
   phase: RoundPhase | 'lobby';
   inRound: boolean;
   myCard?: Card;
-  calledCount: number;
-  called: number[];
-  msToNextCall: number;
+  myReady: boolean;
+  msToAutoReady: number;
   msToStart: number;
-  winners: string[];
+  /** Numbers cut so far, in order. */
+  cuts: Cut[];
+  cutSet: ReadonlySet<number>;
+  turnOrder: string[];
+  currentCaller: string | null;
+  myTurn: boolean;
+  msLeftInTurn: number;
+  myLines: number[][];
+  result?: RoundResult;
   relays: { connected: number; total: number };
   /** Set when the host was caught cheating; the room is over. */
   hostCheated: string | null;
@@ -87,6 +128,7 @@ export interface SessionView {
 const RATE_WINDOW_MS = 10000;
 const RATE_MAX = 60;
 const MAX_PEERS = 64;
+const EMPTY_SET: ReadonlySet<number> = new Set();
 
 export class RoomSession {
   readonly me: string;
@@ -98,12 +140,13 @@ export class RoomSession {
   private newSeedHex: () => string;
   private seeds: SeedStore;
   private minPlayers: number;
+  private autoReady: boolean;
 
   peers = new Map<string, PeerInfo>();
   rounds = new Map<number, RoundState>();
   currentRound = 0;
-  private bufferedRosters: { msg: RosterMsg; at: number; ts: number }[] = [];
-  private buffered = new Map<number, { sender: string; msg: Message; ts: number }[]>();
+  private bufferedRosters: { msg: RosterMsg; at: number }[] = [];
+  private buffered = new Map<number, { sender: string; msg: Message }[]>();
   private rate = new Map<string, number[]>();
   private listeners = new Set<() => void>();
   private unsub: () => void;
@@ -112,6 +155,9 @@ export class RoomSession {
   private lastHostAction = -Infinity;
   private closed = false;
   private kicked = new Set<string>();
+  private secrets = new Map<number, MySecrets>();
+  private outbox = new Map<number, Map<string, Message>>();
+  private skipSent = new Set<string>();
   /** Players caught cheating or stalling after secrets were sealed. Out for the rest of the room. */
   banned = new Set<string>();
   hostCheated: string | null = null;
@@ -131,6 +177,7 @@ export class RoomSession {
     const mem = new Map<number, string>();
     this.seeds = opts.seeds ?? { get: (r) => mem.get(r), set: (r, s) => void mem.set(r, s) };
     this.minPlayers = opts.minPlayers ?? MIN_PLAYERS;
+    this.autoReady = !!opts.autoReady;
     this.unsub = this.transport.subscribe((sender, raw, ts) => this.receive(sender, raw, ts));
     this.sendHello();
   }
@@ -152,6 +199,14 @@ export class RoomSession {
     if (this.closed) return Promise.resolve();
     const env: Envelope = { v: PROTOCOL_VERSION, room: this.roomId, m };
     return this.transport.publish(env, replaceKey);
+  }
+
+  /** Send a round message and remember it for periodic re-broadcast. */
+  private sendGame(m: Message & { round: number }, replaceKey: string) {
+    let box = this.outbox.get(m.round);
+    if (!box) this.outbox.set(m.round, (box = new Map()));
+    box.set(replaceKey, m);
+    return this.send(m, replaceKey);
   }
 
   private sendHello() {
@@ -196,10 +251,10 @@ export class RoomSession {
         }
         break;
       case 'roster':
-        this.onRoster(sender, msg, now, tsMs);
+        this.onRoster(sender, msg, now);
         break;
       default:
-        this.onRoundMessage(sender, msg, tsMs);
+        this.onRoundMessage(sender, msg);
     }
     this.changed();
   }
@@ -215,7 +270,7 @@ export class RoomSession {
     return true;
   }
 
-  private onRoster(sender: string, msg: RosterMsg, now: number, ts: number) {
+  private onRoster(sender: string, msg: RosterMsg, now: number) {
     if (sender !== this.hostPk) return; // only the host named in the invite may set rosters
     if (this.hostCheated) return;
     if (!msg.players.some((p) => p.pk === this.hostPk)) return; // host always plays
@@ -236,7 +291,7 @@ export class RoomSession {
       }
       return;
     }
-    this.bufferedRosters.push({ msg, at: now, ts });
+    this.bufferedRosters.push({ msg, at: now });
     this.bufferedRosters.sort((a, b) => a.msg.round - b.msg.round);
     this.applyBufferedRosters();
   }
@@ -267,7 +322,7 @@ export class RoomSession {
    * - any time before the seed is known by anyone (committing), or
    * - while revealing, only once the host itself has revealed (so the host can't peek & abort), or
    * - after the current round has finished / aborted.
-   * Otherwise the new roster waits; an in-progress game always runs to its result.
+   * Otherwise the new roster waits; a game in progress always runs to its result.
    */
   private applyBufferedRosters() {
     while (this.bufferedRosters.length) {
@@ -280,9 +335,9 @@ export class RoomSession {
         const missing = cur.players
           .filter((p) => (cur.ch ? cur.reveals[p.pk] === undefined : cur.commits[p.pk] === undefined))
           .map((p) => p.pk);
-        this.abortRound(cur, 'Re-dealt because a player stopped responding during the shuffle.', missing);
+        this.abortRound(cur, 'Re-dealt because a player stopped responding.', missing);
       }
-      this.startRound(next.msg, next.at, next.ts);
+      this.startRound(next.msg, next.at);
     }
   }
 
@@ -294,7 +349,32 @@ export class RoomSession {
     return false;
   }
 
-  private startRound(msg: RosterMsg, at: number, ts: number) {
+  private loadSecrets(round: number, size: GridSize): MySecrets {
+    const cached = this.secrets.get(round);
+    if (cached) return cached;
+    let s: MySecrets | null = null;
+    try {
+      const raw = this.seeds.get(round);
+      const parsed = raw ? JSON.parse(raw) : null;
+      if (parsed && typeof parsed.seed === 'string' && isValidCard(size, parsed.cells)) s = parsed;
+    } catch {}
+    if (!s) {
+      const seed = this.newSeedHex();
+      const salt = this.newSeedHex();
+      const cells = randomCard(size, new HashRng(hexToBytes(this.newSeedHex()), 'card')).cells;
+      s = { seed, salt, cells, ready: false };
+      this.seeds.set(round, JSON.stringify(s));
+    }
+    this.secrets.set(round, s);
+    return s;
+  }
+
+  private saveSecrets(round: number, s: MySecrets) {
+    this.secrets.set(round, s);
+    this.seeds.set(round, JSON.stringify(s));
+  }
+
+  private startRound(msg: RosterMsg, at: number) {
     const readmitted = msg.players.filter((p) => this.banned.has(p.pk));
     if (readmitted.length) {
       this.notices.push(`Host re-admitted ${readmitted.map((p) => p.name).join(', ')}, who was removed for cheating or stalling.`);
@@ -306,12 +386,16 @@ export class RoomSession {
       removed: msg.removed,
       rh: rosterHash(msg, this.roomId, sha256Hex),
       rosterAt: at,
-      rosterTs: Math.min(ts, at),
       commits: {},
       reveals: {},
-      revealTs: {},
-      falseClaims: [],
-      pendingClaims: [],
+      calls: {},
+      skips: {},
+      out: new Set(),
+      disqualified: new Set(),
+      claims: {},
+      validClaims: {},
+      slotOpenedAt: {},
+      pendingGame: [],
       heldReveals: [],
       warnings: [],
     };
@@ -319,32 +403,43 @@ export class RoomSession {
     this.currentRound = msg.round;
     this.lastSettings = msg.settings;
     for (const old of this.rounds.keys()) if (old < msg.round - 3) this.rounds.delete(old);
+    for (const old of this.outbox.keys()) if (old < msg.round - 1) this.outbox.delete(old);
     if (this.isMember(rs, this.me)) {
-      let seed = this.seeds.get(msg.round);
-      if (!seed) {
-        seed = this.newSeedHex();
-        this.seeds.set(msg.round, seed);
-      }
-      this.send({ t: 'commit', round: rs.round, rh: rs.rh, c: commitFor(seed, this.me, this.roomId, rs.round) }, `commit:${rs.round}`);
+      const s = this.loadSecrets(msg.round, msg.settings.size);
+      if (s.ready) this.sendCommit(rs, s); // resumed after an app restart
     }
+    if (this.autoReady && this.isMember(rs, this.me)) this.ready();
     const queued = this.buffered.get(msg.round) ?? [];
     this.buffered.delete(msg.round);
-    for (const q of queued) this.onRoundMessage(q.sender, q.msg, q.ts);
+    for (const q of queued) this.onRoundMessage(q.sender, q.msg);
     for (const r of [...this.buffered.keys()]) if (r < msg.round) this.buffered.delete(r);
+  }
+
+  private sendCommit(rs: RoundState, s: MySecrets) {
+    this.sendGame(
+      {
+        t: 'commit',
+        round: rs.round,
+        rh: rs.rh,
+        c: commitFor(s.seed, this.me, this.roomId, rs.round),
+        cc: cardCommitFor(s.cells, s.salt, this.me, this.roomId, rs.round),
+      },
+      `commit:${rs.round}`,
+    );
   }
 
   private isMember(rs: RoundState, pk: string) {
     return rs.players.some((p) => p.pk === pk);
   }
 
-  private onRoundMessage(sender: string, msg: Message, ts: number) {
+  private onRoundMessage(sender: string, msg: Message) {
     if (!('round' in msg)) return;
     const rs = this.rounds.get(msg.round);
     if (!rs) {
       if (msg.round > this.currentRound) {
         const q = this.buffered.get(msg.round) ?? [];
-        if (q.length < 50 && this.buffered.size < 5) {
-          q.push({ sender, msg, ts });
+        if (q.length < 80 && this.buffered.size < 5) {
+          q.push({ sender, msg });
           this.buffered.set(msg.round, q);
         }
       }
@@ -352,9 +447,23 @@ export class RoomSession {
     }
     if (!this.isMember(rs, sender)) return;
     if (rs.aborted && !(rs.aborted.tentative && msg.t === 'commit')) return;
-    if (msg.t === 'commit') this.onCommit(rs, sender, msg);
-    else if (msg.t === 'reveal') this.onReveal(rs, sender, msg, ts);
-    else if (msg.t === 'claim') this.onClaim(rs, sender, msg.i);
+    switch (msg.t) {
+      case 'commit':
+        return this.onCommit(rs, sender, msg);
+      case 'reveal':
+        return this.onReveal(rs, sender, msg);
+      case 'call':
+      case 'skip':
+      case 'bingo':
+      case 'resign':
+        if (rs.finished) return;
+        if (!rs.derived) {
+          if (rs.pendingGame.length < 200) rs.pendingGame.push({ sender, msg });
+          return;
+        }
+        this.onGame(rs, sender, msg);
+        this.recompute(rs);
+    }
   }
 
   private onCommit(rs: RoundState, sender: string, msg: Extract<Message, { t: 'commit' }>) {
@@ -362,31 +471,36 @@ export class RoomSession {
       rs.warnings.push(`${this.nameOf(sender)} saw a different line-up.`);
       return;
     }
+    const value = `${msg.c}:${msg.cc}`;
     const prev = rs.commits[sender];
     if (prev !== undefined) {
-      if (prev !== msg.c && !rs.derived) {
+      if (prev !== value && !rs.derived) {
         this.abortRound(rs, `${this.nameOf(sender)} tried to change their secret mid-round.`, [sender]);
       }
       return;
     }
     if (rs.ch) return; // commit set already sealed
-    rs.commits[sender] = msg.c;
+    rs.commits[sender] = value;
     if (rs.players.every((p) => rs.commits[p.pk] !== undefined)) {
       rs.ch = commitSetHash(rs.commits);
       rs.commitsDoneAt = this.now();
-      // My own commit may have come back from relays after an app restart: only reveal if it is ours.
-      const seed = this.seeds.get(rs.round);
-      if (seed && this.isMember(rs, this.me) && commitFor(seed, this.me, this.roomId, rs.round) === rs.commits[this.me]) {
-        this.send({ t: 'reveal', round: rs.round, ch: rs.ch, s: seed }, `reveal:${rs.round}`);
-      }
-      for (const b of rs.heldReveals.splice(0)) this.onReveal(rs, b.sender, b.msg, b.ts);
+      this.maybeReveal(rs);
+      for (const b of rs.heldReveals.splice(0)) this.onReveal(rs, b.sender, b.msg);
     }
   }
 
-  private onReveal(rs: RoundState, sender: string, msg: Extract<Message, { t: 'reveal' }>, ts: number) {
+  /** Reveal my seed only if the sealed commit set contains exactly my commitment. */
+  private maybeReveal(rs: RoundState) {
+    if (!rs.ch || !this.isMember(rs, this.me)) return;
+    const s = this.secrets.get(rs.round);
+    if (!s) return;
+    const mine = `${commitFor(s.seed, this.me, this.roomId, rs.round)}:${cardCommitFor(s.cells, s.salt, this.me, this.roomId, rs.round)}`;
+    if (rs.commits[this.me] === mine) this.sendGame({ t: 'reveal', round: rs.round, ch: rs.ch, s: s.seed }, `reveal:${rs.round}`);
+  }
+
+  private onReveal(rs: RoundState, sender: string, msg: Extract<Message, { t: 'reveal' }>) {
     if (!rs.ch) {
-      // Reveal arrived before we saw every commit: hold it.
-      if (rs.heldReveals.length < 20) rs.heldReveals.push({ sender, msg, ts });
+      if (rs.heldReveals.length < 20) rs.heldReveals.push({ sender, msg });
       return;
     }
     if (rs.reveals[sender] !== undefined || rs.derived) return;
@@ -396,62 +510,135 @@ export class RoomSession {
       this.abortRound(rs, `${this.nameOf(sender)} reported different secrets than everyone else. Round cancelled.`, [sender], true);
       return;
     }
-    if (commitFor(msg.s, sender, this.roomId, rs.round) !== rs.commits[sender]) {
+    if (commitFor(msg.s, sender, this.roomId, rs.round) !== rs.commits[sender].split(':')[0]) {
       this.abortRound(rs, `${this.nameOf(sender)} revealed a secret that doesn't match their commitment.`, [sender]);
       return;
     }
     rs.reveals[sender] = msg.s;
-    rs.revealTs[sender] = ts;
     if (rs.players.every((p) => rs.reveals[p.pk] !== undefined)) {
-      const combined = combineSeeds(rs.reveals, this.roomId, rs.round);
-      rs.derived = deriveRound(combined, rs.settings, rs.players.map((p) => p.pk));
-      // Shared start time: from the last (signed) reveal timestamp, clamped so nobody can delay
-      // the game by claiming a future time or skip the countdown with a time before the roster.
-      const now = this.now();
-      const lastTs = Math.max(...Object.values(rs.revealTs));
-      const base = Math.max(rs.rosterTs, Math.min(lastTs, now));
-      rs.startAt = base + TIMING.startDelayMs;
-      const q = rs.pendingClaims.splice(0);
-      for (const c of q) this.onClaim(rs, c.pk, c.i);
+      rs.derived = deriveRound(combineSeeds(rs.reveals, this.roomId, rs.round), rs.players.map((p) => p.pk));
+      rs.startAt = this.now() + TIMING.firstTurnDelayMs;
+      for (const g of rs.pendingGame.splice(0)) this.onGame(rs, g.sender, g.msg);
+      this.recompute(rs);
     }
   }
 
-  private onClaim(rs: RoundState, sender: string, i: number) {
+  // ---------------------------------------------------------------- turn-based game
+
+  private onGame(rs: RoundState, sender: string, msg: GameMsg) {
+    const order = rs.derived!.order;
+    switch (msg.t) {
+      case 'call': {
+        if (ownerOf(order, msg.slot) !== sender) return; // only the slot's owner may cut
+        if (msg.n > maxNumber(rs.settings.size)) return;
+        const attempts = (rs.calls[msg.slot] ??= {});
+        const prev = attempts[msg.v];
+        if (prev === undefined) attempts[msg.v] = msg.n;
+        else if (prev !== msg.n) {
+          // Two different numbers for the same turn = trying to show different games to different
+          // players. Keep a deterministic choice and disqualify the sender.
+          attempts[msg.v] = Math.min(prev, msg.n);
+          if (!rs.disqualified.has(sender)) {
+            rs.disqualified.add(sender);
+            rs.out.add(sender);
+            rs.warnings.push(`${this.nameOf(sender)} sent conflicting cuts and was disqualified.`);
+          }
+        }
+        return;
+      }
+      case 'skip':
+        if (ownerOf(order, msg.slot) === sender) return;
+        if (rs.skips[msg.slot] === undefined) rs.skips[msg.slot] = this.now();
+        return;
+      case 'resign':
+        if (!rs.out.has(sender)) {
+          rs.out.add(sender);
+          if (sender !== this.me) rs.warnings.push(`${this.nameOf(sender)} left the game.`);
+        }
+        return;
+      case 'bingo': {
+        if (rs.claims[sender] || rs.disqualified.has(sender)) return;
+        if (!isValidCard(rs.settings.size, msg.cells)) return;
+        const cc = rs.commits[sender]?.split(':')[1];
+        if (cardCommitFor(msg.cells, msg.salt, sender, this.roomId, rs.round) !== cc) {
+          rs.warnings.push(`${this.nameOf(sender)} claimed BINGO with a card that doesn't match the one they locked in.`);
+          rs.disqualified.add(sender);
+          rs.out.add(sender);
+          return;
+        }
+        rs.claims[sender] = msg.cells;
+        return;
+      }
+    }
+  }
+
+  /** Recompute the cut sequence and claim validity from everything received so far. */
+  private recompute(rs: RoundState) {
+    if (!rs.derived || rs.finished) return;
+    const now = this.now();
+    const graceMs = rs.settings.callMs + TIMING.skipGraceMs;
+    const turns = deriveTurns({
+      order: rs.derived.order,
+      maxN: maxNumber(rs.settings.size),
+      calls: rs.calls,
+      out: rs.out,
+      skipArmed: (slot) => {
+        const skipAt = rs.skips[slot];
+        const opened = rs.slotOpenedAt[slot];
+        return skipAt !== undefined && opened !== undefined && now - opened >= graceMs;
+      },
+    });
+    rs.turns = turns;
+    if (turns.slot >= 0 && rs.slotOpenedAt[turns.slot] === undefined) rs.slotOpenedAt[turns.slot] = Math.max(now, rs.startAt ?? now);
+    const seq = turns.sequence.map((c) => c.n);
+    rs.validClaims = {};
+    for (const [pk, cells] of Object.entries(rs.claims)) {
+      if (rs.disqualified.has(pk)) continue;
+      const idx = completionIndex({ size: rs.settings.size, cells }, seq);
+      if (idx >= 0) rs.validClaims[pk] = idx;
+    }
+    if (Object.keys(rs.validClaims).length && rs.firstValidClaimAt === undefined) rs.firstValidClaimAt = now;
+    this.maybeFinish(rs, now);
+  }
+
+  private maybeFinish(rs: RoundState, now: number) {
+    if (rs.finished || !rs.derived || !rs.turns) return;
+    const valid = rs.validClaims;
+    const claimants = Object.keys(valid);
+    if (claimants.length && rs.firstValidClaimAt !== undefined && now - rs.firstValidClaimAt >= TIMING.claimGraceMs) {
+      const minIdx = Math.min(...claimants.map((pk) => valid[pk]));
+      const tied = claimants.filter((pk) => valid[pk] === minIdx).sort();
+      const cut = rs.turns.sequence[minIdx];
+      let winner: string;
+      let reason: RoundResult['reason'];
+      if (tied.length === 1) {
+        winner = tied[0];
+        reason = 'single';
+      } else if (tied.includes(cut.by)) {
+        winner = cut.by; // the player who cut the deciding number wins a tie
+        reason = 'caller';
+      } else {
+        winner = tieBreak(rs.derived.seedHex, cut.slot, tied);
+        reason = 'random';
+      }
+      return this.finish(rs, { winner, reason, tied, index: minIdx, caller: cut.by, n: cut.n });
+    }
+    if (claimants.length) return;
+    const active = rs.derived.order.filter((pk) => !rs.out.has(pk));
+    if (active.length <= 1 && (rs.startAt ?? 0) <= now) {
+      return this.finish(rs, { winner: active[0] ?? null, reason: active.length ? 'lastStanding' : 'none', tied: [], index: -1, caller: null, n: null });
+    }
+  }
+
+  private finish(rs: RoundState, result: RoundResult) {
     if (rs.finished) return;
-    if (!rs.derived) {
-      if (rs.pendingClaims.length < 20) rs.pendingClaims.push({ pk: sender, i });
-      return;
-    }
-    if (i >= rs.derived.order.length || i < rs.derived.completion[sender]) {
-      if (!rs.falseClaims.includes(sender)) rs.falseClaims.push(sender);
-      return;
-    }
-    const idx = this.calledCount(rs) - 1;
-    if (i > idx + TIMING.claimSkewCalls) {
-      if (!rs.pendingClaims.some((c) => c.pk === sender && c.i === i) && rs.pendingClaims.length < 20)
-        rs.pendingClaims.push({ pk: sender, i });
-      return;
-    }
-    this.finish(rs, 'claim', [sender], Math.max(idx, rs.derived.winIndex));
-  }
-
-  private finish(rs: RoundState, reason: 'claim' | 'auto', claimedBy: string[], atIndex: number) {
-    if (rs.finished || !rs.derived) return;
-    rs.finished = { reason, claimedBy, atIndex };
+    rs.finished = result;
     this.applyBufferedRosters();
   }
 
   // ---------------------------------------------------------------- time
 
-  calledCount(rs: RoundState | undefined, now = this.now()): number {
-    if (!rs?.derived || rs.startAt === undefined) return 0;
-    if (now < rs.startAt) return 0;
-    const n = Math.floor((now - rs.startAt) / rs.settings.callMs) + 1;
-    const cap = rs.finished ? rs.finished.atIndex + 1 : rs.derived.order.length;
-    return Math.min(n, cap, rs.derived.order.length);
-  }
-
-  /** Drive timers. Call ~4x per second. */
+  /** Drive timers and honest auto-play. Call ~4x per second. */
   tick() {
     if (this.closed) return;
     const now = this.now();
@@ -459,24 +646,20 @@ export class RoomSession {
     const rs = this.rounds.get(this.currentRound);
     if (rs && !rs.finished && !rs.aborted) {
       const phase = this.phaseOf(rs);
-      if ((phase === 'committing' || phase === 'revealing') && now - this.lastRebroadcast >= TIMING.rebroadcastEveryMs) {
+      if (now - this.lastRebroadcast >= TIMING.rebroadcastEveryMs) {
         this.lastRebroadcast = now;
         this.rebroadcast(rs);
       }
+      if (phase === 'committing' && this.isMember(rs, this.me)) {
+        const s = this.secrets.get(rs.round);
+        if (s && !s.ready && now - rs.rosterAt >= TIMING.arrangeMs) this.ready();
+      }
       if (rs.derived) {
-        const idx = this.calledCount(rs, now) - 1;
-        const pending = rs.pendingClaims.splice(0);
-        for (const c of pending) this.onClaim(rs, c.pk, c.i);
-        if (!rs.finished && idx >= Math.min(rs.derived.winIndex + TIMING.autoEndAfterCalls, rs.derived.order.length - 1)) {
-          this.finish(rs, 'auto', [], idx);
-        }
+        this.recompute(rs);
+        this.autoPlay(rs, now);
       }
       if (this.isHost) this.hostTimeouts(rs, now);
-      else if (
-        this.phaseOf(rs, now) === 'revealing' &&
-        rs.reveals[this.hostPk] === undefined &&
-        now - (rs.commitsDoneAt ?? now) > TIMING.revealTimeoutMs + 15000
-      ) {
+      else if (phase === 'revealing' && rs.reveals[this.hostPk] === undefined && now - (rs.commitsDoneAt ?? now) > TIMING.revealTimeoutMs + 15000) {
         this.abortRound(rs, 'The host stopped responding during the shuffle.', [this.hostPk]);
       }
     }
@@ -486,17 +669,67 @@ export class RoomSession {
     this.changed();
   }
 
+  /** What an honest client does on its own: claim BINGO, play on timeout, skip a silent player. */
+  private autoPlay(rs: RoundState, now: number) {
+    if (rs.finished || !rs.turns || !this.isMember(rs, this.me) || rs.out.has(this.me)) return;
+    const s = this.secrets.get(rs.round);
+    if (!s) return;
+    const seq = rs.turns.sequence.map((c) => c.n);
+    if (!rs.claims[this.me] && completionIndex({ size: rs.settings.size, cells: s.cells }, seq) >= 0) {
+      this.sendGame({ t: 'bingo', round: rs.round, cells: s.cells, salt: s.salt }, `bingo:${rs.round}`);
+    }
+    if (rs.firstValidClaimAt !== undefined) return; // game is being decided; no more cuts
+    const { slot, caller } = rs.turns;
+    if (slot < 0 || !caller) return;
+    const opened = rs.slotOpenedAt[slot] ?? now;
+    if (now < (rs.startAt ?? 0)) return;
+    if (caller === this.me && now - opened >= rs.settings.callMs) {
+      const n = suggestNumber({ size: rs.settings.size, cells: s.cells }, new Set(seq));
+      if (n !== null) this.callNumber(n);
+      return;
+    }
+    if (caller !== this.me) {
+      // The next active player skips a silent caller first; players further round the table step in
+      // a little later in case the next player is offline too, so a game can never freeze.
+      const k = this.activeDistance(rs, slot);
+      if (k > 0 && now - opened >= rs.settings.callMs + TIMING.skipGraceMs + (k - 1) * 5000) {
+        const key = `${rs.round}:${slot}`;
+        if (!this.skipSent.has(key)) {
+          this.skipSent.add(key);
+          this.sendGame({ t: 'skip', round: rs.round, slot }, `skip:${rs.round}:${slot}`);
+          this.onGame(rs, this.me, { t: 'skip', round: rs.round, slot });
+        }
+      }
+    }
+  }
+
+  /** How many active players after the slot's owner I sit (1 = next), or 0 if I'm not active. */
+  private activeDistance(rs: RoundState, slot: number): number {
+    const order = rs.derived!.order;
+    let k = 0;
+    for (let i = 1; i < order.length; i++) {
+      const pk = ownerOf(order, slot + i);
+      if (rs.out.has(pk)) continue;
+      k++;
+      if (pk === this.me) return k;
+    }
+    return 0;
+  }
+
   private rebroadcast(rs: RoundState) {
-    if (this.isHost) {
+    if (this.isHost && !rs.derived) {
       this.send({ t: 'roster', round: rs.round, players: rs.players, settings: rs.settings, removed: rs.removed }, `roster`);
     }
-    const seed = this.seeds.get(rs.round);
-    if (!seed || !this.isMember(rs, this.me)) return;
-    const c = commitFor(seed, this.me, this.roomId, rs.round);
-    if (rs.commits[this.me] === undefined || rs.commits[this.me] === c) {
-      this.send({ t: 'commit', round: rs.round, rh: rs.rh, c }, `commit:${rs.round}`);
+    const box = this.outbox.get(rs.round);
+    if (!box) return;
+    // Keep setup messages and the most recent game messages flowing; older cuts are already settled.
+    const entries = [...box.entries()];
+    const recent = entries.filter(([k]) => !k.startsWith('call:')).concat(entries.filter(([k]) => k.startsWith('call:')).slice(-4));
+    for (const [key, m] of recent) {
+      if (m.t === 'commit' && rs.ch) continue;
+      if (m.t === 'reveal' && rs.derived) continue;
+      this.send(m, key);
     }
-    if (rs.ch && rs.commits[this.me] === c) this.send({ t: 'reveal', round: rs.round, ch: rs.ch, s: seed }, `reveal:${rs.round}`);
   }
 
   /** Host drops players who stopped responding during setup, then starts a fresh round. */
@@ -550,7 +783,6 @@ export class RoomSession {
       .sort((a, b) => (a.pk === this.hostPk ? -1 : b.pk === this.hostPk ? 1 : a.joinedAt - b.joinedAt));
   }
 
-  /** Lobby line-up the host would start with: host first, then by join time, max 5. */
   /** Forget long-gone peers and stale rate-limit buckets so neither map grows without bound. */
   private prunePeers(now: number, aggressive: boolean) {
     this.lastPrune = now;
@@ -563,6 +795,7 @@ export class RoomSession {
     for (const [pk, list] of this.rate) if (!list.length || now - list[list.length - 1] > RATE_WINDOW_MS) this.rate.delete(pk);
   }
 
+  /** Lobby line-up the host would start with: host first, then by join time. */
   lineup(cap: number = MAX_PLAYERS): PeerInfo[] {
     return this.onlinePeers().filter((p) => !this.kicked.has(p.pk) && !this.banned.has(p.pk)).slice(0, Math.min(cap, MAX_PLAYERS));
   }
@@ -597,19 +830,74 @@ export class RoomSession {
     return true;
   }
 
-  /** Returns true if the claim was valid and broadcast. Invalid claims are never sent. */
-  claimBingo(): boolean {
+  private draft(): { rs: RoundState; s: MySecrets } | null {
     const rs = this.rounds.get(this.currentRound);
-    if (!rs?.derived || rs.finished || !this.isMember(rs, this.me)) return false;
-    const n = this.calledCount(rs);
-    const called = new Set(rs.derived.order.slice(0, n));
-    if (!isComplete(rs.derived.cards[this.me], called, rs.settings.pattern)) return false;
-    this.send({ t: 'claim', round: rs.round, i: n - 1 }, `claim:${rs.round}`);
+    if (!rs || rs.aborted || rs.finished || rs.ch || !this.isMember(rs, this.me)) return null;
+    const s = this.secrets.get(rs.round);
+    if (!s || s.ready) return null;
+    return { rs, s };
+  }
+
+  /** Card arranging (before locking in). */
+  shuffleCard() {
+    const d = this.draft();
+    if (!d) return;
+    const cells = randomCard(d.rs.settings.size, new HashRng(hexToBytes(this.newSeedHex()), 'card')).cells;
+    this.saveSecrets(d.rs.round, { ...d.s, cells });
+    this.changed();
+  }
+
+  swapCells(a: number, b: number) {
+    const d = this.draft();
+    if (!d || a === b) return;
+    const cells = d.s.cells.slice();
+    if (a < 0 || b < 0 || a >= cells.length || b >= cells.length) return;
+    [cells[a], cells[b]] = [cells[b], cells[a]];
+    this.saveSecrets(d.rs.round, { ...d.s, cells });
+    this.changed();
+  }
+
+  /** Lock in my card: publishes only its commitment. */
+  ready() {
+    const d = this.draft();
+    if (!d) return;
+    const s = { ...d.s, ready: true };
+    this.saveSecrets(d.rs.round, s);
+    this.sendCommit(d.rs, s);
+    this.changed();
+  }
+
+  /** Cut a number on my turn. Returns false (and sends nothing) if it isn't allowed. */
+  callNumber(n: number): boolean {
+    const rs = this.rounds.get(this.currentRound);
+    if (!rs?.derived || !rs.turns || rs.finished || rs.out.has(this.me) || rs.firstValidClaimAt !== undefined) return false;
+    if (this.now() < (rs.startAt ?? 0)) return false;
+    const { slot, caller, sequence } = rs.turns;
+    if (caller !== this.me || slot < 0) return false;
+    if (!Number.isInteger(n) || n < 1 || n > maxNumber(rs.settings.size) || sequence.some((c) => c.n === n)) return false;
+    const attempts = rs.calls[slot] ?? {};
+    const v = Object.keys(attempts).length ? Math.max(...Object.keys(attempts).map(Number)) + 1 : 0;
+    const msg = { t: 'call' as const, round: rs.round, slot, v, n };
+    this.sendGame(msg, `call:${rs.round}:${slot}:${v}`);
+    // Apply locally at once (the relay echo is then a no-op) so the turn moves on immediately.
+    this.onGame(rs, this.me, msg);
+    this.recompute(rs);
+    this.changed();
     return true;
   }
 
-  /** Announces departure; resolves once the message reached a relay (or timed out). */
+  /** A sensible number for me to cut now (auto-play, bots, hints). */
+  suggest(): number | null {
+    const rs = this.rounds.get(this.currentRound);
+    const s = rs && this.secrets.get(rs.round);
+    if (!rs || !s || !rs.turns) return null;
+    return suggestNumber({ size: rs.settings.size, cells: s.cells }, new Set(rs.turns.sequence.map((c) => c.n)));
+  }
+
+  /** Announces departure (forfeiting a game in progress); resolves once sent or timed out. */
   leave(): Promise<void> {
+    const rs = this.rounds.get(this.currentRound);
+    if (rs?.derived && !rs.finished && this.isMember(rs, this.me)) this.send({ t: 'resign', round: rs.round }, `resign:${rs.round}`);
     const sent = this.send({ t: 'leave' }, 'presence');
     this.close();
     return sent;
@@ -639,25 +927,22 @@ export class RoomSession {
 
   nameOf = (pk: string): string => {
     if (pk === this.me) return this.name;
-    for (const r of [this.rounds.get(this.currentRound)]) {
-      const p = r?.players.find((x) => x.pk === pk);
-      if (p) return p.name;
-    }
+    const p = this.rounds.get(this.currentRound)?.players.find((x) => x.pk === pk);
+    if (p) return p.name;
     return this.peers.get(pk)?.name ?? 'Player ' + pk.slice(0, 4);
   };
 
   view(): SessionView {
     const now = this.now();
     const rs = this.rounds.get(this.currentRound);
-    const calledCount = this.calledCount(rs, now);
     const host = this.peers.get(this.hostPk);
-    const playing = rs ? this.phaseOf(rs, now) : 'lobby';
-    let msToNextCall = 0;
-    let msToStart = 0;
-    if (rs?.startAt !== undefined) {
-      if (now < rs.startAt) msToStart = rs.startAt - now;
-      else msToNextCall = rs.settings.callMs - ((now - rs.startAt) % rs.settings.callMs);
-    }
+    const phase = rs ? this.phaseOf(rs, now) : 'lobby';
+    const s = rs && this.isMember(rs, this.me) ? this.secrets.get(rs.round) : undefined;
+    const myCard = s && rs ? { size: rs.settings.size, cells: s.cells } : undefined;
+    const cuts = rs?.turns?.sequence ?? [];
+    const cutSet = cuts.length ? new Set(cuts.map((c) => c.n)) : EMPTY_SET;
+    const caller = rs?.turns?.caller ?? null;
+    const opened = rs?.turns && rs.turns.slot >= 0 ? rs.slotOpenedAt[rs.turns.slot] : undefined;
     return {
       me: this.me,
       isHost: this.isHost,
@@ -665,14 +950,20 @@ export class RoomSession {
       hostOnline: this.isHost || (!!host && !host.left && now - host.lastSeen < TIMING.offlineAfterMs),
       peers: this.onlinePeers(now),
       round: rs,
-      phase: playing,
+      phase,
       inRound: !!rs && this.isMember(rs, this.me),
-      myCard: rs?.derived?.cards[this.me],
-      calledCount,
-      called: rs?.derived ? rs.derived.order.slice(0, calledCount) : [],
-      msToNextCall,
-      msToStart,
-      winners: rs?.finished && rs.derived ? rs.derived.winners : [],
+      myCard,
+      myReady: !!s?.ready,
+      msToAutoReady: rs && s && !s.ready ? Math.max(0, rs.rosterAt + TIMING.arrangeMs - now) : 0,
+      msToStart: rs?.startAt !== undefined ? Math.max(0, rs.startAt - now) : 0,
+      cuts,
+      cutSet,
+      turnOrder: rs?.derived?.order ?? [],
+      currentCaller: phase === 'playing' ? caller : null,
+      myTurn: phase === 'playing' && caller === this.me && rs?.firstValidClaimAt === undefined,
+      msLeftInTurn: rs && opened !== undefined ? Math.max(0, opened + rs.settings.callMs - now) : 0,
+      myLines: myCard ? completedLines(myCard, cutSet) : [],
+      result: rs?.finished,
       relays: this.transport.status(),
       hostCheated: this.hostCheated,
       banned: [...this.banned],

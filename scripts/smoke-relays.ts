@@ -65,29 +65,31 @@ async function playGame() {
   );
   const t0 = Date.now();
   let started = false;
-  let claimed = false;
   return new Promise<boolean>((resolve) => {
     const timer = setInterval(() => {
       for (const s of sessions) s.tick();
       const host = sessions[0];
       if (!started && host.lineup().length === 3) {
-        started = host.startGame({ size: 3, pattern: 'corners', callMs: 3000 });
+        started = host.startGame({ size: 3, callMs: 10000 });
         console.log(`  lobby full after ${Date.now() - t0}ms; host started: ${started}`);
       }
       const views = sessions.map((s) => s.view());
       for (const s of sessions) {
         const v = s.view();
-        if (!claimed && v.phase === 'playing' && v.winners.length === 0 && s.claimBingo()) {
-          claimed = true;
-          console.log(`  ${s.nameOf(s.me)} called BINGO at call #${v.calledCount}`);
+        if (v.phase === 'committing' && v.inRound && !v.myReady) s.ready();
+        if (v.myTurn) {
+          const n = s.suggest();
+          if (n !== null && s.callNumber(n)) console.log(`  ${s.nameOf(s.me)} cut ${n}`);
         }
       }
       if (views.every((v) => v.phase === 'finished')) {
         clearInterval(timer);
         const seeds = new Set(views.map((v) => v.round!.derived!.seedHex));
-        const winners = new Set(views.map((v) => v.winners.join(',')));
-        console.log(`  finished after ${Date.now() - t0}ms; reason=${views[0].round!.finished!.reason}; winners=${views[0].winners.map(sessions[0].nameOf).join(', ')}`);
-        console.log(`  consistent seed across peers: ${seeds.size === 1}; consistent winners: ${winners.size === 1}`);
+        const winners = new Set(views.map((v) => `${v.result!.winner}|${v.result!.index}`));
+        const cuts = new Set(views.map((v) => v.cuts.map((c) => c.n).join(',')));
+        const r = views[0].result!;
+        console.log(`  finished after ${Date.now() - t0}ms; winner=${r.winner ? sessions[0].nameOf(r.winner) : '-'} reason=${r.reason} tied=${r.tied.length}`);
+        console.log(`  consistent seed: ${seeds.size === 1}; consistent winner: ${winners.size === 1}; consistent cuts: ${cuts.size === 1}`);
         console.log(`  relays connected (host): ${JSON.stringify(views[0].relays)}`);
         for (const s of sessions) s.leave();
         resolve(seeds.size === 1 && winners.size === 1);

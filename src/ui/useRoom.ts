@@ -50,19 +50,23 @@ export function useRoom(invite: RoomInvite, name: string, practiceBots = 0): Roo
           s = new RoomSession({ transport, roomId: invite.roomId, hostPk: invite.hostPk, name, newSeedHex, seeds });
           closeTransport = () => transport.close();
         }
-        // Bots claim a little after their card completes, like a human would.
-        const botClaimAt = new Map<RoomSession, number>();
+        // Bots lock in a random card at once and cut a number ~1.5s into their turn, like a human would.
+        // (BINGO claims are sent automatically by every client, bots included.)
+        const botMoveAt = new Map<RoomSession, { slot: number; at: number }>();
         const timer = setInterval(() => {
           s.tick();
           for (const b of bots) {
             b.tick();
             const v = b.view();
-            if (v.phase !== 'playing' || !v.round?.derived) continue;
-            if (v.calledCount - 1 >= v.round.derived.completion[b.me]) {
-              const at = botClaimAt.get(b) ?? Date.now() + 1200 + Math.random() * 2500;
-              botClaimAt.set(b, at);
-              if (Date.now() >= at) b.claimBingo();
-            } else botClaimAt.delete(b);
+            if (v.phase === 'committing' && v.inRound && !v.myReady) b.ready();
+            if (!v.myTurn || !v.round?.turns) continue;
+            const slot = v.round.turns.slot;
+            const plan = botMoveAt.get(b);
+            if (!plan || plan.slot !== slot) botMoveAt.set(b, { slot, at: Date.now() + 1000 + Math.random() * 1200 });
+            else if (Date.now() >= plan.at) {
+              const n = b.suggest();
+              if (n !== null) b.callNumber(n);
+            }
           }
           force();
         }, 250);

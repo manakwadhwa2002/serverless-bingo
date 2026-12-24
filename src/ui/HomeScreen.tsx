@@ -43,7 +43,7 @@ export function HomeScreen({ name, onName, onCreate, onJoin, onPractice, onHowTo
           </View>
         ))}
       </View>
-      <Text style={s.tag}>Serverless · peer-to-peer · no sign-up</Text>
+      <Text style={s.tag}>Turn-by-turn · play with friends · no sign-up</Text>
 
       <Section title="Your name">
         <TextInput

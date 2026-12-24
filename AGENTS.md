@@ -32,13 +32,18 @@ Run lint and typecheck before declaring any task done.
 
 ## Architecture (read before changing game logic)
 
-- `src/engine/` — pure, deterministic game logic (cards, patterns, commit-reveal fairness, protocol validation). No I/O.
+- Game: turn-based BINGO. Each player arranges 1..n² on a secret n×n grid (committed by hash+salt before play); players
+  cut one number per turn in a fair random order; each completed row/column/diagonal strikes a letter of B-I-N-G-O;
+  n lines win. Tie on one cut → the player who cut it wins if among the tied, else a shared-seed random pick.
+- `src/engine/` — pure, deterministic game logic (`card.ts` grids/lines, `turns.ts` turn derivation from the message set,
+  `fairness.ts` commit-reveal + turn order + tie-break, `protocol.ts` validation). No I/O.
 - `src/session/RoomSession.ts` — replicated state machine every peer runs; trusts nothing from the network.
 - `src/net/` — transports: `NostrTransport` (public relays, signed + AES-GCM encrypted), `MemoryTransport` (tests, practice).
 - `src/ui/`, `App.tsx` — React Native UI (also web via react-native-web). `src/ads/` — ad abstraction (mock for now).
 - Tests: `npm test` (unit + adversarial multi-peer simulations). Live relays: `npm run smoke:relays` (needs network;
   the Claude sandbox blocks WebSockets, so run it unsandboxed).
-- Agents (`.claude/agents/`) and skills (`.claude/skills/`) are **generic** (any Expo/RN + web app);
+- Agents and skills are **generic** (any Expo/RN + web app) and shared across projects: they live one level up, in
+  `Manak Projects/.claude/agents/` and `Manak Projects/.claude/skills/` (start Claude Code in `Manak Projects/` so they load);
   everything specific to this project lives in "Project facts" below. Update this list, not the skills.
 
 ## Project facts (read by the generic agents and skills)
@@ -52,6 +57,7 @@ Run lint and typecheck before declaring any task done.
 | Android | `npm run android:keystore` (once) · `android:prebuild` · `android:aab` · `android:apk`; copies kept in `release/` (gitignored) |
 | Signing | `keystore/upload.keystore` + `keystore/keystore.properties` (gitignored), wired by `plugins/withReleaseSigning.js` |
 | Live network tests | `npm run smoke:relays` (3 Node peers over public Nostr relays) · `npm run e2e:web -- <baseUrl> <outDir>` (2 headless Chrome players) |
+| Game rules | engine `src/engine/card.ts` + `turns.ts`, tie-break `fairness.ts`, game phase in `RoomSession.ts` (`onGame`/`recompute`/`maybeFinish`/`autoPlay`), rules text `src/ui/InfoScreens.tsx`, bots in `src/ui/useRoom.ts` |
 | P2P code | transport `src/net/`, replicated state machine `src/session/RoomSession.ts`, fairness `src/engine/fairness.ts`, simulations `tests/session.test.ts` (in-memory bus: `src/net/memoryTransport.ts`) |
 | Ads | abstraction `src/ads/AdProvider.tsx`, config/IDs `src/ads/config.ts` (`ADS_MODE`), placements `game_start` / `game_end` |
 | UI | screens in `src/ui/`, state router in `App.tsx` |

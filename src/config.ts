@@ -30,17 +30,19 @@ export const TIMING = {
   helloEveryMs: 8000,
   /** Peer counts as offline after this long without any message. */
   offlineAfterMs: 30000,
-  /** Re-broadcast own commit/reveal/roster while a round is being set up (covers dropped events). */
+  /** Re-broadcast own messages for the current round (covers events a relay dropped). */
   rebroadcastEveryMs: 4000,
-  /** Host drops players who have not committed / revealed within this time. */
-  commitTimeoutMs: 30000,
+  /** Time to arrange your card before the app locks it in automatically. */
+  arrangeMs: 45000,
+  /** Host drops players who have not locked in / revealed within these times. */
+  commitTimeoutMs: 75000,
   revealTimeoutMs: 30000,
-  /** Countdown between the fair seed being known and the first call (also covers the start ad). */
-  startDelayMs: 8000,
-  /** If nobody calls BINGO, the game ends this many calls after the first card completed. */
-  autoEndAfterCalls: 3,
-  /** A claim referencing a call this far ahead of our clock is held until we catch up (clock skew). */
-  claimSkewCalls: 2,
+  /** Pause after the turn order is known before the first turn (also covers the start ad). */
+  firstTurnDelayMs: 4000,
+  /** After a turn times out, the next player may skip a silent player after this extra grace. */
+  skipGraceMs: 10000,
+  /** After the first valid BINGO, wait this long for other claims on the same cut (ties). */
+  claimGraceMs: 5000,
 };
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';

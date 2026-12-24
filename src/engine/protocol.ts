@@ -1,14 +1,16 @@
-import { GridSize, GRID_SIZES } from './card';
-import { isPatternId } from './patterns';
+import { GridSize, GRID_SIZES, maxNumber } from './card';
 import { isHex64 } from './hash';
 import { RoundSettings } from './fairness';
+import { MAX_SLOTS } from './turns';
 
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MAX_PLAYERS = 5;
 export const MIN_PLAYERS = 2;
-export const CALL_SPEEDS = [3000, 5000, 8000] as const;
+/** Turn time choices (ms) for cutting a number. */
+export const TURN_TIMES = [10000, 20000, 30000] as const;
 export const MAX_NAME = 20;
 export const MAX_ROUND = 10000;
+const MAX_ATTEMPTS = 30;
 
 export interface RosterPlayer {
   pk: string;
@@ -19,9 +21,17 @@ export type Message =
   | { t: 'hello'; name: string }
   | { t: 'leave' }
   | { t: 'roster'; round: number; players: RosterPlayer[]; settings: RoundSettings; removed: string[] }
-  | { t: 'commit'; round: number; rh: string; c: string }
+  /** c = seed commitment, cc = card commitment (the card stays secret until a BINGO claim). */
+  | { t: 'commit'; round: number; rh: string; c: string; cc: string }
   | { t: 'reveal'; round: number; ch: string; s: string }
-  | { t: 'claim'; round: number; i: number };
+  /** Cut number n in turn slot `slot`; v counts retries if an earlier attempt became invalid. */
+  | { t: 'call'; round: number; slot: number; v: number; n: number }
+  /** Sent by another player when the slot's owner has gone silent past the turn time. */
+  | { t: 'skip'; round: number; slot: number }
+  /** BINGO claim: reveals the card + salt so every peer can verify it against the commitment. */
+  | { t: 'bingo'; round: number; cells: number[]; salt: string }
+  /** Leaving mid-game: forfeits the win and all of this player's remaining turns. */
+  | { t: 'resign'; round: number };
 
 /** Envelope binds every message to one room so it cannot be replayed elsewhere. */
 export interface Envelope {
@@ -35,7 +45,7 @@ export function sanitizeName(raw: unknown): string | null {
   // strip control chars, bidi overrides and zero-width chars; collapse whitespace
   const cleaned = raw
     .replace(/[\t\n\r\v\f]/g, ' ')
-    .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+    .replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
   if (cleaned.length < 1) return null;
@@ -43,15 +53,10 @@ export function sanitizeName(raw: unknown): string | null {
 }
 
 const isRound = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_ROUND;
+const isInt = (v: unknown, lo: number, hi: number): v is number => Number.isInteger(v) && (v as number) >= lo && (v as number) <= hi;
 
 export function isValidSettings(s: any): s is RoundSettings {
-  return (
-    s !== null &&
-    typeof s === 'object' &&
-    GRID_SIZES.includes(s.size as GridSize) &&
-    isPatternId(s.pattern) &&
-    (CALL_SPEEDS as readonly number[]).includes(s.callMs)
-  );
+  return s !== null && typeof s === 'object' && GRID_SIZES.includes(s.size as GridSize) && (TURN_TIMES as readonly number[]).includes(s.callMs);
 }
 
 /** Strict structural validation of untrusted input. Returns null if anything is off. */
@@ -79,23 +84,24 @@ export function parseEnvelope(raw: unknown, roomId: string): Message | null {
         players.push({ pk: p.pk, name });
       }
       if (!m.removed.every(isHex64)) return null;
-      const s = m.settings;
-      return {
-        t: 'roster',
-        round: m.round,
-        players,
-        settings: { size: s.size, pattern: s.pattern, callMs: s.callMs },
-        removed: m.removed.slice(),
-      };
+      return { t: 'roster', round: m.round, players, settings: { size: m.settings.size, callMs: m.settings.callMs }, removed: m.removed.slice() };
     }
     case 'commit':
-      return isRound(m.round) && isHex64(m.rh) && isHex64(m.c) ? { t: 'commit', round: m.round, rh: m.rh, c: m.c } : null;
+      return isRound(m.round) && isHex64(m.rh) && isHex64(m.c) && isHex64(m.cc) ? { t: 'commit', round: m.round, rh: m.rh, c: m.c, cc: m.cc } : null;
     case 'reveal':
       return isRound(m.round) && isHex64(m.ch) && isHex64(m.s) ? { t: 'reveal', round: m.round, ch: m.ch, s: m.s } : null;
-    case 'claim':
-      return isRound(m.round) && Number.isInteger(m.i) && m.i >= 0 && m.i < 100
-        ? { t: 'claim', round: m.round, i: m.i }
+    case 'call':
+      return isRound(m.round) && isInt(m.slot, 0, MAX_SLOTS - 1) && isInt(m.v, 0, MAX_ATTEMPTS) && isInt(m.n, 1, maxNumber(5))
+        ? { t: 'call', round: m.round, slot: m.slot, v: m.v, n: m.n }
         : null;
+    case 'skip':
+      return isRound(m.round) && isInt(m.slot, 0, MAX_SLOTS - 1) ? { t: 'skip', round: m.round, slot: m.slot } : null;
+    case 'bingo':
+      return isRound(m.round) && Array.isArray(m.cells) && m.cells.length <= 25 && m.cells.every((n: unknown) => isInt(n, 1, 25)) && isHex64(m.salt)
+        ? { t: 'bingo', round: m.round, cells: m.cells.slice(), salt: m.salt }
+        : null;
+    case 'resign':
+      return isRound(m.round) ? { t: 'resign', round: m.round } : null;
     default:
       return null;
   }
@@ -104,5 +110,5 @@ export function parseEnvelope(raw: unknown, roomId: string): Message | null {
 export function rosterHash(roster: { round: number; players: RosterPlayer[]; settings: RoundSettings }, roomId: string, sha256Hex: (s: string) => string): string {
   const players = roster.players.map((p) => `${p.pk}:${p.name}`).join(',');
   const s = roster.settings;
-  return sha256Hex(`sbingo/roster/v1|${roomId}|${roster.round}|${s.size}|${s.pattern}|${s.callMs}|${players}`);
+  return sha256Hex(`sbingo/roster/v2|${roomId}|${roster.round}|${s.size}|${s.callMs}|${players}`);
 }

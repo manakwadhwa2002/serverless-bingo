@@ -1,9 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import { callLabel, columnOf, GridSize, maxNumber } from '../engine/card';
+import { GridSize, lettersFor, maxNumber, targetLines } from '../engine/card';
 import { RoundSettings } from '../engine/fairness';
-import { PATTERNS, PatternId, winningCells } from '../engine/patterns';
-import { CALL_SPEEDS, MAX_PLAYERS } from '../engine/protocol';
+import { MAX_PLAYERS, TURN_TIMES } from '../engine/protocol';
 import { inviteWebLink, RoomInvite } from '../net/links';
 import { RoomSession, SessionView } from '../session/RoomSession';
 import { useAds } from '../ads/AdProvider';
@@ -113,14 +112,14 @@ function RoomBody({
   const endAdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (endAdTimer.current && clearTimeout(endAdTimer.current)), []);
 
-  // Ads at game start and game end. They overlay the screen but never pause the shared clock.
+  // Ads at game start (while cards are being arranged, so no turn time is lost) and at game end.
   useEffect(() => {
     if (!rs || !v.inRound) return;
     const startKey = `start:${rs.round}`;
     const endKey = `end:${rs.round}`;
-    if ((v.phase === 'countdown' || v.phase === 'playing') && !adsShown.current.has(startKey)) {
+    if (v.phase !== 'finished' && v.phase !== 'aborted' && !adsShown.current.has(startKey)) {
       adsShown.current.add(startKey);
-      if (v.phase === 'countdown') ads.showInterstitial('game_start');
+      if (v.phase === 'committing') ads.showInterstitial('game_start');
     }
     if (v.phase === 'finished' && !adsShown.current.has(endKey)) {
       adsShown.current.add(endKey);
@@ -155,13 +154,13 @@ function RoomBody({
       {rs && !v.inRound && v.phase !== 'finished' && v.phase !== 'aborted' && (
         <Section title="Game in progress">
           <Text style={s.body}>A round is already running without you. You'll be dealt in when the host starts the next one.</Text>
-          {v.calledCount > 0 && <Text style={s.dim}>Last call: {callLabel(v.called[v.calledCount - 1])}</Text>}
+          {v.cuts.length > 0 && <Text style={s.dim}>Numbers cut so far: {v.cuts.length}</Text>}
         </Section>
       )}
       {v.phase === 'aborted' && rs?.aborted && (
         <Section title="Round cancelled">
           <Text style={s.body}>{rs.aborted.reason}</Text>
-          <Text style={s.dim}>No numbers were drawn, so no one gained anything.</Text>
+          <Text style={s.dim}>No numbers were cut, so no one gained anything.</Text>
         </Section>
       )}
       {showLobby && <Lobby session={session} v={v} invite={invite} practice={practice} toast={toast} />}
@@ -174,12 +173,11 @@ function RoomBody({
 function Lobby({ session, v, invite, practice, toast }: { session: RoomSession; v: SessionView; invite: RoomInvite; practice: boolean; toast: (t: string) => void }) {
   const last = session.lastSettings;
   const [size, setSize] = useState<GridSize>(last?.size ?? 5);
-  const [pattern, setPattern] = useState<PatternId>(last?.pattern ?? 'line');
-  const [callMs, setCallMs] = useState<number>(last?.callMs ?? 5000);
+  const [callMs, setCallMs] = useState<number>(last?.callMs ?? 20000);
   const [cap, setCap] = useState<number>(MAX_PLAYERS);
   const link = inviteWebLink(invite);
   const lineup = session.lineup(cap);
-  const settings: RoundSettings = { size, pattern, callMs };
+  const settings: RoundSettings = { size, callMs };
   const played = !!v.round;
 
   const share = async () => {
@@ -232,23 +230,19 @@ function Lobby({ session, v, invite, practice, toast }: { session: RoomSession; 
 
       {v.isHost ? (
         <Section title={played ? 'Next round' : 'Game settings'}>
-          <Text style={s.label}>Card size</Text>
+          <Text style={s.label}>Grid size</Text>
           <View style={s.chips}>
-            {([3, 4, 5] as GridSize[]).map((n) => (
-              <Chip key={n} text={`${n}×${n}`} active={size === n} onPress={() => setSize(n)} label={`${n} by ${n} card, numbers 1 to ${maxNumber(n)}`} />
+            {([5, 4, 3] as GridSize[]).map((n) => (
+              <Chip key={n} text={`${n}×${n}`} active={size === n} onPress={() => setSize(n)} label={`${n} by ${n} grid, numbers 1 to ${maxNumber(n)}`} />
             ))}
           </View>
-          <Text style={s.label}>Winning pattern</Text>
+          <Text style={s.dim}>
+            Numbers 1–{maxNumber(size)}. Complete {targetLines(size)} lines (rows, columns or diagonals) to spell {lettersFor(size)}.
+          </Text>
+          <Text style={s.label}>Time per turn</Text>
           <View style={s.chips}>
-            {PATTERNS.map((p) => (
-              <Chip key={p.id} text={p.name} active={pattern === p.id} onPress={() => setPattern(p.id)} label={`${p.name}: ${p.description}`} />
-            ))}
-          </View>
-          <Text style={s.dim}>{PATTERNS.find((p) => p.id === pattern)!.description}</Text>
-          <Text style={s.label}>Calling speed</Text>
-          <View style={s.chips}>
-            {CALL_SPEEDS.map((ms) => (
-              <Chip key={ms} text={ms === 3000 ? 'Fast 3s' : ms === 5000 ? 'Normal 5s' : 'Relaxed 8s'} active={callMs === ms} onPress={() => setCallMs(ms)} />
+            {TURN_TIMES.map((ms) => (
+              <Chip key={ms} text={`${ms / 1000}s`} active={callMs === ms} onPress={() => setCallMs(ms)} label={`${ms / 1000} seconds per turn`} />
             ))}
           </View>
           {!practice && (
@@ -279,137 +273,129 @@ function Lobby({ session, v, invite, practice, toast }: { session: RoomSession; 
 
 // ---------------------------------------------------------------- game
 
-function Game({ session, v, width, prefs, onPrefs, toast }: { session: RoomSession; v: SessionView; width: number; prefs: Prefs; onPrefs: (p: Prefs) => void; toast: (t: string) => void }) {
+function Game({ session, v, width, prefs, toast }: { session: RoomSession; v: SessionView; width: number; prefs: Prefs; onPrefs: (p: Prefs) => void; toast: (t: string) => void }) {
   const rs = v.round!;
-  const [daubs, setDaubs] = useState<{ round: number; set: Set<number> }>({ round: rs.round, set: new Set() });
-  const [showBoard, setShowBoard] = useState(false);
-  const daubSet = daubs.round === rs.round ? daubs.set : new Set<number>();
-  const calledSet = useMemo(() => new Set(v.called), [v.calledCount, rs.round]);
+  const [sel, setSel] = useState<number | null>(null);
   const card = v.myCard;
-  const effectiveDaubs = prefs.autoDaub && card ? new Set(card.cells.filter((n) => calledSet.has(n))) : daubSet;
+  const prevTurn = useRef(false);
+  useEffect(() => {
+    if (v.myTurn && !prevTurn.current) buzz('light', prefs.haptics);
+    prevTurn.current = v.myTurn;
+  }, [v.myTurn]);
+
+  if (!card) return null;
+
+  if (v.phase === 'committing' && !v.myReady) {
+    const onTap = (_n: number, idx: number) => {
+      if (sel === null) setSel(idx);
+      else {
+        session.swapCells(sel, idx);
+        setSel(null);
+      }
+    };
+    return (
+      <>
+        <Section title="Arrange your grid">
+          <Text style={s.body}>
+            Tap two numbers to swap them, or shuffle. Your grid stays secret — only a sealed fingerprint of it is shared, so nobody can see it or change it later.
+          </Text>
+          <Text style={s.dim}>Locks in automatically in {Math.ceil(v.msToAutoReady / 1000)}s.</Text>
+        </Section>
+        <BingoCard card={card} cut={new Set()} width={width} onTap={onTap} selected={sel} />
+        <View style={{ flexDirection: 'row', gap: 10 }}>
+          <Button title="Shuffle" kind="secondary" onPress={() => (setSel(null), session.shuffleCard())} style={{ flex: 1 }} />
+          <Button title="Ready" onPress={() => (setSel(null), session.ready())} style={{ flex: 2 }} />
+        </View>
+      </>
+    );
+  }
 
   if (v.phase === 'committing' || v.phase === 'revealing') {
     return (
-      <Section title="Shuffling fairly">
-        <Text style={s.body}>
-          Every player's phone adds a secret random number. The cards and the call order come from all of them combined, so no one — not even the host — can rig
-          the game.
-        </Text>
-        {rs.players.map((p) => {
-          const done = v.phase === 'committing' ? rs.commits[p.pk] !== undefined : rs.reveals[p.pk] !== undefined;
-          return (
-            <Text key={p.pk} style={s.body}>
-              {done ? '✅' : '⏳'} {p.name}
-              {p.pk === v.me ? ' (you)' : ''}
-            </Text>
-          );
-        })}
-        {rs.removed.length > 0 && <Text style={s.dim}>Removed for not responding: {rs.removed.map(session.nameOf).join(', ')}</Text>}
-        <Loading text={v.phase === 'committing' ? 'Step 1/2 · locking in secrets' : 'Step 2/2 · revealing secrets'} />
-      </Section>
+      <>
+        <Section title={v.phase === 'committing' ? 'Waiting for everyone to lock in' : 'Picking the turn order fairly'}>
+          <Text style={s.body}>
+            Every phone adds a secret random number; the turn order comes from all of them combined, so no one — not even the host — can rig it.
+          </Text>
+          {rs.players.map((p) => {
+            const done = v.phase === 'committing' ? rs.commits[p.pk] !== undefined : rs.reveals[p.pk] !== undefined;
+            return (
+              <Text key={p.pk} style={s.body}>
+                {done ? '✅' : '⏳'} {p.name}
+                {p.pk === v.me ? ' (you)' : ''}
+              </Text>
+            );
+          })}
+          {rs.removed.length > 0 && <Text style={s.dim}>Removed for not responding: {rs.removed.map(session.nameOf).join(', ')}</Text>}
+          <Loading text={v.phase === 'committing' ? 'Step 1/2 · locking in' : 'Step 2/2 · revealing'} />
+        </Section>
+        <BingoCard card={card} cut={new Set()} width={width} disabled />
+      </>
     );
   }
-  if (!card || !rs.derived) return null;
-  const d = rs.derived;
-  const lastCall = v.calledCount > 0 ? v.called[v.calledCount - 1] : null;
+
   const finished = v.phase === 'finished';
-  const winCalled = new Set(d.order.slice(0, d.winIndex + 1));
-  const iWon = finished && v.winners.includes(v.me);
-  const highlight = finished && iWon ? new Set(winningCells(card, winCalled, rs.settings.pattern)) : undefined;
-  const pattern = PATTERNS.find((p) => p.id === rs.settings.pattern)!;
+  const lastCut = v.cuts.length ? v.cuts[v.cuts.length - 1] : null;
+  const deciding = rs.firstValidClaimAt !== undefined && !finished;
+  const turnSecs = Math.ceil(v.msLeftInTurn / 1000);
 
   const onTap = (n: number) => {
-    if (finished) return;
-    if (!calledSet.has(n)) {
+    if (finished || deciding) return;
+    if (v.cutSet.has(n)) return toast(`${n} is already cut`);
+    if (!v.myTurn) {
       buzz('error', prefs.haptics);
-      toast(`${n} hasn't been called yet`);
-      return;
+      return toast(v.currentCaller ? `Wait — it's ${session.nameOf(v.currentCaller)}'s turn` : 'Not started yet');
     }
-    if (prefs.autoDaub) return;
-    buzz('light', prefs.haptics);
-    const next = new Set(daubSet);
-    next.has(n) ? next.delete(n) : next.add(n);
-    setDaubs({ round: rs.round, set: next });
-  };
-
-  const onBingo = () => {
-    if (session.claimBingo()) {
-      buzz('success', prefs.haptics);
-    } else {
-      buzz('error', prefs.haptics);
-      toast(`Not a bingo yet — you need: ${pattern.description.toLowerCase()}`);
-    }
+    if (session.callNumber(n)) buzz('success', prefs.haptics);
   };
 
   return (
     <>
-      {finished && <Result session={session} v={v} width={width} iWon={iWon} />}
+      {finished && <Result session={session} v={v} width={width} />}
 
       {!finished && (
-        <View style={s.callArea}>
+        <View style={[s.turn, v.myTurn && { backgroundColor: colors.accent }]} accessibilityLiveRegion="assertive">
           {v.phase === 'countdown' ? (
-            <View style={[s.ball, { backgroundColor: colors.bg2 }]}>
-              <Text style={s.ballSmall}>Starts in</Text>
-              <Text style={s.ballNum}>{Math.ceil(v.msToStart / 1000)}</Text>
-            </View>
-          ) : (
-            lastCall && (
-              <View style={[s.ball, { backgroundColor: colors.cols[columnOf(lastCall)] }]} accessibilityLiveRegion="assertive" accessibilityLabel={`Called ${callLabel(lastCall)}`}>
-                <Text style={s.ballSmall}>{'BINGO'[columnOf(lastCall)]}</Text>
-                <Text style={s.ballNum}>{lastCall}</Text>
-              </View>
-            )
-          )}
-          <View style={{ flex: 1, gap: 6 }}>
-            <Text style={s.dim}>
-              {pattern.name} · call {v.calledCount}/{d.order.length}
+            <Text style={s.turnText}>First turn in {Math.ceil(v.msToStart / 1000)}…</Text>
+          ) : deciding ? (
+            <Text style={s.turnText}>🎉 BINGO! Checking cards…</Text>
+          ) : v.myTurn ? (
+            <Text style={[s.turnText, { color: colors.ink }]}>Your turn — tap a number to cut it · {turnSecs}s</Text>
+          ) : v.currentCaller ? (
+            <Text style={s.turnText}>
+              {session.nameOf(v.currentCaller)} is choosing… {v.msLeftInTurn > 0 ? `${turnSecs}s` : '(waiting)'}
             </Text>
-            <View style={s.recent}>
-              {v.called
-                .slice(Math.max(0, v.calledCount - 7), Math.max(0, v.calledCount - 1))
-                .reverse()
-                .map((n) => (
-                  <View key={n} style={[s.mini, { backgroundColor: colors.cols[columnOf(n)] }]}>
-                    <Text style={s.miniText}>{n}</Text>
-                  </View>
-                ))}
-            </View>
-            {v.phase === 'playing' && (
-              <View style={s.progress}>
-                <View style={[s.progressFill, { width: `${100 - (v.msToNextCall / rs.settings.callMs) * 100}%` }]} />
-              </View>
-            )}
-          </View>
+          ) : (
+            <Text style={s.turnText}>Waiting…</Text>
+          )}
+          {lastCut && (
+            <Text style={[s.dim, v.myTurn && { color: colors.ink }]}>
+              Last cut: <Text style={{ fontWeight: '900' }}>{lastCut.n}</Text> by {session.nameOf(lastCut.by)}
+            </Text>
+          )}
         </View>
       )}
 
-      <BingoCard card={card} daubed={effectiveDaubs} called={calledSet} highlight={highlight} width={width} onTap={onTap} disabled={finished} />
+      <BingoCard card={card} cut={v.cutSet} width={width} onTap={onTap} disabled={finished} lastCut={lastCut?.n} />
+      <Text style={[s.dim, { textAlign: 'center' }]}>
+        Lines: {Math.min(v.myLines.length, targetLines(card.size))}/{targetLines(card.size)} · cut {v.cuts.length}/{maxNumber(card.size)}
+      </Text>
 
-      {!finished && (
-        <Pressable
-          onPress={onBingo}
-          disabled={v.phase !== 'playing'}
-          accessibilityRole="button"
-          accessibilityLabel="Call bingo"
-          style={({ pressed }) => [s.bingoBtn, v.phase !== 'playing' && { opacity: 0.5 }, pressed && { transform: [{ scale: 0.97 }] }]}
-        >
-          <Text style={s.bingoText}>BINGO!</Text>
-        </Pressable>
-      )}
-
-      <View style={{ flexDirection: 'row', gap: 10, flexWrap: 'wrap' }}>
-        <Chip text={prefs.autoDaub ? 'Auto-mark: on' : 'Auto-mark: off'} active={prefs.autoDaub} onPress={() => onPrefs({ ...prefs, autoDaub: !prefs.autoDaub })} label="Toggle automatic marking" />
-        <Chip text={showBoard ? 'Hide all calls' : 'All calls'} active={showBoard} onPress={() => setShowBoard(!showBoard)} />
-      </View>
-      {showBoard && <CallBoard max={d.order.length} called={calledSet} />}
-
-      <Section title="Players">
-        {rs.players.map((p) => (
-          <Text key={p.pk} style={s.body} numberOfLines={1}>
-            {p.pk === v.hostPk ? '👑 ' : '• '}
-            {p.name}
-            {p.pk === v.me ? ' (you)' : ''}
-            {rs.falseClaims.includes(p.pk) ? '  ⚠️ false bingo' : ''}
+      <Section title="Turn order">
+        {v.turnOrder.map((pk, i) => {
+          const out = rs.out.has(pk);
+          return (
+            <Text key={pk} style={[s.body, out && { opacity: 0.45, textDecorationLine: 'line-through' }]} numberOfLines={1}>
+              {v.currentCaller === pk ? '▶ ' : `${i + 1}. `}
+              {session.nameOf(pk)}
+              {pk === v.me ? ' (you)' : ''}
+              {rs.disqualified.has(pk) ? '  ⚠️ disqualified' : out ? '  (left)' : ''}
+            </Text>
+          );
+        })}
+        {rs.warnings.slice(-3).map((w, i) => (
+          <Text key={i} style={[s.dim, { color: colors.danger }]}>
+            ⚠️ {w}
           </Text>
         ))}
       </Section>
@@ -417,60 +403,36 @@ function Game({ session, v, width, prefs, onPrefs, toast }: { session: RoomSessi
   );
 }
 
-function CallBoard({ max, called }: { max: number; called: ReadonlySet<number> }) {
-  const cols = max / 15;
-  return (
-    <View style={s.board} accessibilityLabel="All called numbers">
-      {[...Array(cols)].map((_, c) => (
-        <View key={c} style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 4 }}>
-          <Text style={[s.boardHead, { color: colors.cols[c] }]}>{'BINGO'[c]}</Text>
-          {[...Array(15)].map((_, k) => {
-            const n = c * 15 + k + 1;
-            const on = called.has(n);
-            return (
-              <View key={n} style={[s.boardCell, on && { backgroundColor: colors.cols[c] }]}>
-                <Text style={[s.boardText, on && { color: '#fff' }]}>{n}</Text>
-              </View>
-            );
-          })}
-        </View>
-      ))}
-    </View>
-  );
-}
-
-function Result({ session, v, width, iWon }: { session: RoomSession; v: SessionView; width: number; iWon: boolean }) {
+function Result({ session, v, width }: { session: RoomSession; v: SessionView; width: number }) {
   const rs = v.round!;
-  const d = rs.derived!;
-  const winnerNames = v.winners.map(session.nameOf);
-  const winCall = d.order[d.winIndex];
-  const others = v.winners.filter((w) => w !== v.me);
-  const winCalled = new Set(d.order.slice(0, d.winIndex + 1));
+  const r = v.result!;
+  const iWon = r.winner === v.me;
+  const winnerName = r.winner ? session.nameOf(r.winner) : null;
+  let why = '';
+  if (r.reason === 'caller') why = `${r.tied.map(session.nameOf).join(' & ')} all completed on ${r.n}. ${winnerName} cut that number, so they win the tie.`;
+  else if (r.reason === 'random') why = `${r.tied.map(session.nameOf).join(' & ')} all completed on ${r.n}, cut by ${session.nameOf(r.caller!)}. The tie was broken at random (fair shared draw).`;
+  else if (r.reason === 'single') why = `Completed the last line when ${r.caller === r.winner ? 'they' : session.nameOf(r.caller!)} cut ${r.n}.`;
+  else if (r.reason === 'lastStanding') why = 'Everyone else left the game.';
+  else why = 'Nobody is left to win.';
+  const winnerCells = r.winner && r.winner !== v.me ? rs.claims[r.winner] : undefined;
+  const cutAtWin = new Set(v.cuts.slice(0, r.index + 1).map((c) => c.n));
   return (
     <View style={[s.result, iWon && { backgroundColor: colors.accent }]} accessibilityLiveRegion="assertive">
-      <Text style={[s.resultTitle, iWon && { color: colors.ink }]}>{iWon ? (v.winners.length > 1 ? '🎉 You share the win!' : '🎉 BINGO! You won!') : '🏁 Game over'}</Text>
-      <Text style={[s.body, iWon && { color: colors.ink }]}>
-        {v.winners.length > 1 ? 'Shared win: ' : 'Winner: '}
-        <Text style={{ fontWeight: '900' }}>{winnerNames.join(' & ')}</Text>
-      </Text>
-      <Text style={[s.dim, iWon && { color: colors.ink }]}>
-        Completed on call #{d.winIndex + 1} ({callLabel(winCall)}).{' '}
-        {rs.finished!.reason === 'claim' ? `Called by ${rs.finished!.claimedBy.map(session.nameOf).join(', ')}.` : 'Nobody shouted in time, so the app called it.'}
-      </Text>
-      {!iWon && others.length > 0 && (
-        <View style={{ marginTop: 8 }}>
-          <Text style={s.dim}>{session.nameOf(others[0])}'s winning card:</Text>
-          <BingoCard
-            card={d.cards[others[0]]}
-            daubed={new Set(d.cards[others[0]].cells.filter((n) => winCalled.has(n)))}
-            called={winCalled}
-            highlight={new Set(winningCells(d.cards[others[0]], winCalled, rs.settings.pattern))}
-            width={Math.min(width - 32, 260)}
-          />
+      <Text style={[s.resultTitle, iWon && { color: colors.ink }]}>{iWon ? '🎉 BINGO! You won!' : '🏁 Game over'}</Text>
+      {winnerName && (
+        <Text style={[s.body, iWon && { color: colors.ink }]}>
+          Winner: <Text style={{ fontWeight: '900' }}>{winnerName}</Text>
+        </Text>
+      )}
+      <Text style={[s.dim, { textAlign: 'center' }, iWon && { color: colors.ink }]}>{why}</Text>
+      {winnerCells && (
+        <View style={{ marginTop: 8, gap: 6 }}>
+          <Text style={s.dim}>{winnerName}'s grid (checked against the fingerprint they sealed before the game):</Text>
+          <BingoCard card={{ size: rs.settings.size, cells: winnerCells }} cut={cutAtWin} width={Math.min(width - 32, 260)} disabled />
         </View>
       )}
       <Text style={[s.proof, iWon && { color: colors.ink }]} selectable>
-        Fairness proof · seed {d.seedHex.slice(0, 16)}… · verified independently on every phone
+        Fairness proof · seed {rs.derived!.seedHex.slice(0, 16)}… · verified independently on every phone
       </Text>
     </View>
   );
@@ -489,6 +451,8 @@ const s = StyleSheet.create({
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   playerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 40 },
   playerName: { color: colors.text, fontSize: 16, fontWeight: '700', flex: 1 },
+  turn: { backgroundColor: colors.bg2, borderRadius: 14, padding: 14, gap: 4, alignItems: 'center' },
+  turnText: { color: colors.text, fontSize: 18, fontWeight: '900', textAlign: 'center' },
   callArea: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   ball: { width: 96, height: 96, borderRadius: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 4, borderColor: '#fff' },
   ballSmall: { color: '#fff', fontWeight: '800', fontSize: 14 },

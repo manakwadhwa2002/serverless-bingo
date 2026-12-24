@@ -1,4 +1,4 @@
-# Serverless Bingo
+# Bingo
 
 Multiplayer bingo for **Android and the web** with **no server, no login and no way to rig the game**.
 2–5 players join from a shared link and play over the decentralized [Nostr](https://nostr.com) relay network.
@@ -15,21 +15,21 @@ Every phone is a full referee.
 | Joining | The host shares a link. The room id, its 256-bit encryption key and the host's public key sit in the URL **fragment** (`#j=…`), which browsers never send to any server. |
 | Impersonation | Every message is Schnorr-signed (secp256k1). Forged or altered messages are dropped. |
 | Eavesdropping / tampering | Payloads are AES-256-GCM encrypted with the room key, with the room topic as associated data. Ciphertext can't be read, edited or replayed into another room. |
-| Rigged numbers or cards | **Commit–reveal**: each player commits to `H(secret)`, then all reveal. Cards and the call order come from `H(all secrets)`. Nobody can steer the result, not even the host. |
-| Sending different data to different players | Reveals carry the hash of the full commit set, so any mismatch cancels the round before any number is drawn. |
-| Fake BINGO / changed card / jumping ahead | Every peer derives every card and the call order itself and checks each claim. Claims that run ahead of the shared clock are held back. |
-| Who wins | Deterministic: the card(s) that complete the pattern on the earliest call. Ties share the win. If nobody taps BINGO within 3 calls, the app calls it. |
-| Quitting to dodge a loss | A player who stops responding during the shuffle is removed and a new shuffle starts. A game in progress can't be cancelled, even by the host. |
+| Rigged turn order or tie-breaks | **Commit–reveal**: each player commits to `H(secret)`, then all reveal. The turn order and any random tie-break come from `H(all secrets)`. Nobody can steer them, not even the host. |
+| Hidden grids | Each player's grid is secret. Only `H(room, round, player, grid, salt)` is published when they tap Ready. A BINGO claim reveals the grid, and every phone checks it against that commitment and the cuts. |
+| Sending different data to different players | Reveals carry the hash of the full commit set (seed and grid commitments), so any mismatch cancels the round before play starts. Two different cuts for one turn disqualify the sender. |
+| Fake BINGO / changed grid / moving out of turn | Every peer derives the cut sequence itself from the signed moves, independent of arrival order. Only the player whose turn it is can cut, and a number can't be cut twice. A claim with a grid other than the committed one disqualifies the claimer. |
+| Who wins | The first grid to complete n lines (5 on 5×5). If one cut completes several grids: the player who cut it wins if they're among them, otherwise a random pick from the shared seed. Claims are sent automatically. |
+| Quitting / stalling | A player who stops responding during setup is removed and setup restarts. In a game, a slow player's own app cuts for them when the turn time runs out. A disconnected player is skipped, and leaving forfeits. A game in progress can't be cancelled, even by the host. |
 | Spam / DoS | Strict schema validation, size limits, per-sender rate limits, max 5 players, host can remove people. |
 | Reconnects | Room events stay on relays for 6 hours (NIP-40 expiry), and commit seeds are saved locally, so a restarted app rebuilds its state. |
 
-Rules: 75-ball American bingo. Columns B 1–15, I 16–30, N 31–45, G 46–60, O 61–75, with a free centre on 5×5. Smaller 3×3 and 4×4 cards use the first 3 or 4 columns.
-Patterns: single line, four corners, X, picture frame, blackout.
+Rules: the classic turn-by-turn BINGO. Each player arranges 1–25 on their own 5×5 grid (or 1–16 / 1–9 on 4×4 / 3×3). Players take turns cutting a number, and it's cut on every grid. Each completed row, column or diagonal strikes a letter of B-I-N-G-O. Five lines win.
 
 ## Project layout
 
 ```
-src/engine/    pure deterministic logic (cards, patterns, RNG, commit-reveal, protocol validation)
+src/engine/    pure deterministic logic (grids & lines, turn derivation, RNG, commit-reveal, protocol validation)
 src/session/   RoomSession – the replicated state machine every peer runs
 src/net/       NostrTransport (relays), MemoryTransport (tests + practice mode), crypto, invite links
 src/ui/        React Native screens (shared with web through react-native-web)

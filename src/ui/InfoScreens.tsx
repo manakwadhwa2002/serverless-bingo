@@ -1,6 +1,17 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { APP_VERSION } from '../config';
+
+export const PRIVACY_URL = 'https://manakwadhwa2002.github.io/serverless-bingo/privacy.html';
+export const TERMS_URL = 'https://manakwadhwa2002.github.io/serverless-bingo/terms.html';
+
+function DocLink({ title, url }: { title: string; url: string }) {
+  return (
+    <Pressable onPress={() => Linking.openURL(url).catch(() => {})} accessibilityRole="link" accessibilityLabel={title} style={{ minHeight: 44, justifyContent: 'center' }}>
+      <Text style={{ color: colors.accent, fontWeight: '700', fontSize: 16 }}>{title} ›</Text>
+    </Pressable>
+  );
+}
 import { Section } from './components';
 import { colors } from './theme';
 
@@ -59,9 +70,11 @@ export function PrivacyScreen({ onBack }: { onBack: () => void }) {
         <P>Bingo has no accounts and no servers of its own. We (the developer) don't collect, store or sell any personal data.</P>
         <P><B>What leaves your device:</B> your chosen display name and game moves, sent end-to-end encrypted through public Nostr relays to the other players in your room. Relays see encrypted data, a random per-room identifier and your IP address (as any website does). Room messages ask relays to delete them after 6 hours.</P>
         <P><B>Stored on your device:</B> your display name, a random device key, and settings. Uninstalling the app or clearing site data removes them.</P>
-        <P><B>Ads:</B> the app shows ads at the start and end of games. When real ads are enabled, the ad provider (Google AdMob / AdSense) may collect device identifiers as described in Google's privacy policy, and will ask for consent where the law requires it.</P>
+        <P><B>Ads:</B> the app shows ads at the start and end of games. The ad provider (Google AdMob / AdSense) may collect device identifiers as described in Google's privacy policy, and will ask for consent where the law requires it.</P>
         <P><B>Children:</B> the app isn't directed at children under 13.</P>
-        <P>Version {APP_VERSION}. Full policy: see privacy.html on the website.</P>
+        <P>Version {APP_VERSION}.</P>
+        <DocLink title="Full privacy policy" url={PRIVACY_URL} />
+        <DocLink title="Terms and conditions" url={TERMS_URL} />
       </Section>
     </Page>
   );

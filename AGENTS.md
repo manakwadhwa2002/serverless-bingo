@@ -63,7 +63,7 @@ Run lint and typecheck before declaring any task done.
 | Ads | abstraction `src/ads/AdProvider.tsx`, adapters `src/ads/realAds.native.ts` (AdMob, test unit in `__DEV__`) / `realAds.ts` (web adBreak, needs `adsenseClient`), config/IDs `src/ads/config.ts` (`ADS_MODE` = real), placements `game_start` / `game_end`. app-ads.txt goes in the user-site repo `manakwadhwa2002.github.io` |
 | UI | screens in `src/ui/`, state router in `App.tsx` |
 | Architecture doc | `docs/ARCHITECTURE.md` (Mermaid). Update it when modules, dependencies, messages or flows change |
-| Privacy policy | `docs/privacy.html` → served at `/privacy.html` |
+| Privacy & terms | `docs/privacy.html`, `docs/terms.html` → https://manakwadhwa2002.github.io/serverless-bingo/privacy.html and /terms.html (copied by postbuild; linked in-app from the Privacy screen) |
 | Store assets | `store/` |
 
 ## Building with EAS

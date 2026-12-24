@@ -17,8 +17,8 @@ fs.writeFileSync(index, html);
 // SPA fallback so any path under /serverless-bingo/ loads the app.
 fs.writeFileSync(path.join(dist, '404.html'), html);
 fs.writeFileSync(path.join(dist, '.nojekyll'), '');
-for (const f of ['privacy.html']) {
+for (const f of ['privacy.html', 'terms.html']) {
   const src = path.join(__dirname, '..', 'docs', f);
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(dist, f));
 }
-console.log('postbuild: CSP added, 404.html, .nojekyll, privacy.html');
+console.log('postbuild: CSP added, 404.html, .nojekyll, privacy.html, terms.html');

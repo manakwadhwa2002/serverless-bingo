@@ -55,6 +55,7 @@ Run lint and typecheck before declaring any task done.
 | Test / typecheck | `npm test` · `npm run typecheck` |
 | Web build / deploy | `npm run build:web` (adds CSP, 404.html, .nojekyll, privacy.html) · `npm run deploy:web` |
 | Android | `npm run android:keystore` (once) · `android:prebuild` · `android:aab` · `android:apk`; copies kept in `release/` (gitignored) |
+| Device testing | dev client (`expo-dev-client`): debug APK once, then `adb reverse tcp:8081 tcp:8081` + `npx expo start --dev-client`. **No release builds unless the user asks.** |
 | Signing | `keystore/upload.keystore` + `keystore/keystore.properties` (gitignored), wired by `plugins/withReleaseSigning.js` |
 | Live network tests | `npm run smoke:relays` (3 Node peers over public Nostr relays) · `npm run e2e:web -- <baseUrl> <outDir>` (2 headless Chrome players) |
 | Game rules | engine `src/engine/card.ts` + `turns.ts`, tie-break `fairness.ts`, game phase in `RoomSession.ts` (`onGame`/`recompute`/`maybeFinish`/`autoPlay`), rules text `src/ui/InfoScreens.tsx`, bots in `src/ui/useRoom.ts` |

@@ -162,7 +162,7 @@ sequenceDiagram
   GA->>R: reveal seed
   Note over HA,GA: every device derives the same fair turn order
   loop until someone completes n lines
-    GA->>R: call (slot, number) on their turn (10 s, else auto-cut)
+    GA->>R: call (slot, number) on their turn (7 s, else auto-cut)
     R-->>HA: number is cut on every grid
   end
   HA->>R: bingo claim (reveals grid + salt)

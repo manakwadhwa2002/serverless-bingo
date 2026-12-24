@@ -7,7 +7,7 @@ export const PROTOCOL_VERSION = 2;
 export const MAX_PLAYERS = 5;
 export const MIN_PLAYERS = 2;
 /** Time (ms) each player has to cut a number. Fixed: not a setting. */
-export const TURN_MS = 10000;
+export const TURN_MS = 7000;
 const TURN_TIMES = [TURN_MS] as const;
 export const MAX_NAME = 20;
 export const MAX_ROUND = 10000;

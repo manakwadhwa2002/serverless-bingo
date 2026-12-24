@@ -232,11 +232,11 @@ function AfterGame({ session, v, onExit }: { session: RoomSession; v: SessionVie
 
 function Lobby({ session, v, invite, practice, toast }: { session: RoomSession; v: SessionView; invite: RoomInvite; practice: boolean; toast: (t: string) => void }) {
   const last = session.lastSettings;
-  const [size, setSize] = useState<GridSize>(last?.size ?? 5);
   const [cap, setCap] = useState<number>(MAX_PLAYERS);
   const link = inviteWebLink(invite);
   const lineup = session.lineup(cap);
-  const settings: RoundSettings = { size, callMs: TURN_MS };
+  // Fixed rules: classic 5×5 grid, 7 seconds per turn. Not settings.
+  const settings: RoundSettings = { size: 5, callMs: TURN_MS };
   const played = !!v.round;
 
   const share = async () => {
@@ -288,16 +288,7 @@ function Lobby({ session, v, invite, practice, toast }: { session: RoomSession; 
       </Section>
 
       {v.isHost ? (
-        <Section title={played ? 'Next round' : 'Game settings'}>
-          <Text style={s.label}>Grid size</Text>
-          <View style={s.chips}>
-            {([5, 4, 3] as GridSize[]).map((n) => (
-              <Chip key={n} text={`${n}×${n}`} active={size === n} onPress={() => setSize(n)} label={`${n} by ${n} grid, numbers 1 to ${maxNumber(n)}`} />
-            ))}
-          </View>
-          <Text style={s.dim}>
-            Numbers 1–{maxNumber(size)}. Complete {targetLines(size)} lines (rows, columns or diagonals) to spell {lettersFor(size)}.
-          </Text>
+        <Section title={played ? 'Next round' : 'Start the game'}>
           {!practice && !played && (
             <>
               <Text style={s.label}>Number of players</Text>

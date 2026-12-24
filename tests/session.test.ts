@@ -7,7 +7,7 @@ import { TIMING } from '../src/config';
 import type { RoundSettings } from '../src/engine/fairness';
 
 const ROOM = 'testroom12345678';
-const SETTINGS: RoundSettings = { size: 5, callMs: 10000 };
+const SETTINGS: RoundSettings = { size: 5, callMs: 7000 };
 const pkOf = (i: number) => (i + 1).toString(16).repeat(64).slice(0, 64);
 const V = 2;
 
@@ -121,7 +121,7 @@ describe('honest games', () => {
 
   it('survives reordered and duplicated delivery', () => {
     const net = makeNet(4);
-    net.peers[0].startGame({ size: 4, callMs: 10000 });
+    net.peers[0].startGame({ size: 4, callMs: 7000 });
     run(net, GAME_MS, { shuffle: true, duplicate: true });
     expectConsistentFinish(net.peers);
   });
@@ -161,7 +161,7 @@ describe('honest games', () => {
 
   it('arranging: grid starts empty; taps fill 1..n² in order; undo/clear; locked after Ready', () => {
     const net = makeNet(2, false);
-    net.peers[0].startGame({ size: 3, callMs: 10000 });
+    net.peers[0].startGame({ size: 3, callMs: 7000 });
     net.bus.flush();
     const p = net.peers[1];
     expect(p.view().myCard!.cells).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -188,7 +188,7 @@ describe('honest games', () => {
 
   it('a half-filled grid is completed automatically when time runs out', () => {
     const net = makeNet(2, false);
-    net.peers[0].startGame({ size: 3, callMs: 10000 });
+    net.peers[0].startGame({ size: 3, callMs: 7000 });
     net.bus.flush();
     const p = net.peers[1];
     p.placeNext(0);
@@ -203,7 +203,7 @@ describe('honest games', () => {
 
   it('a partly filled grid survives an app restart', () => {
     const net = makeNet(2, false);
-    net.peers[0].startGame({ size: 3, callMs: 10000 });
+    net.peers[0].startGame({ size: 3, callMs: 7000 });
     net.bus.flush();
     const old = net.peers[1];
     old.placeNext(3);

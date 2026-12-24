@@ -70,7 +70,7 @@ async function playGame() {
       for (const s of sessions) s.tick();
       const host = sessions[0];
       if (!started && host.lineup().length === 3) {
-        started = host.startGame({ size: 3, callMs: 10000 });
+        started = host.startGame({ size: 3, callMs: 7000 });
         console.log(`  lobby full after ${Date.now() - t0}ms; host started: ${started}`);
       }
       const views = sessions.map((s) => s.view());

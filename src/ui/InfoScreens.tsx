@@ -28,10 +28,10 @@ export function HowToScreen({ onBack }: { onBack: () => void }) {
   return (
     <Page title="How to play" onBack={onBack}>
       <Section title="The basics">
-        <P>1. One player creates a game, picks the grid size (classic 5×5, or 4×4 / 3×3 for a quick game), then shares the invite link.</P>
+        <P>1. One player creates a game, shares the invite link. Every game uses the classic 5×5 grid.</P>
         <P>2. 2–5 players join from the link — on the app or in any browser. No sign-up.</P>
         <P>3. Everyone fills their own grid: tap the boxes in any order and they fill 1, 2, 3… up to 25. Then tap <B>Ready</B>. Your grid stays secret.</P>
-        <P>4. Players take turns, in a random order. On your turn (10 seconds), tap any number that isn't cut yet. It's cut on <B>every</B> player's grid at once.</P>
+        <P>4. Players take turns, in a random order. On your turn (7 seconds), tap any number that isn't cut yet. It's cut on <B>every</B> player's grid at once.</P>
         <P>5. Every complete row, column or diagonal crosses off one letter of B-I-N-G-O. A completed line gets a strike through it. Complete 5 lines and you win — the app shouts BINGO for you.</P>
         <P>If you don't pick in time, the app cuts a number for you. If a player disconnects, the game skips their turn.</P>
       </Section>

@@ -218,11 +218,11 @@ describe('protocol validation', () => {
     expect(env({ t: 'commit', round: 1, rh: 'zz', c: pk, cc: pk })).toBeNull();
     expect(env({ t: 'nuke' })).toBeNull();
     expect(parseEnvelope(null, 'r')).toBeNull();
-    const roster = (players: any[], settings: any = { size: 5, callMs: 10000 }) => env({ t: 'roster', round: 1, players, settings, removed: [] });
+    const roster = (players: any[], settings: any = { size: 5, callMs: 7000 }) => env({ t: 'roster', round: 1, players, settings, removed: [] });
     expect(roster([{ pk, name: 'A' }])).not.toBeNull();
     expect(roster([{ pk, name: 'A' }, { pk, name: 'B' }])).toBeNull(); // duplicate
     expect(roster([...Array(6)].map((_, i) => ({ pk: String(i).repeat(64), name: 'P' })))).toBeNull(); // > 5
-    expect(roster([{ pk, name: 'A' }], { size: 6, callMs: 10000 })).toBeNull();
+    expect(roster([{ pk, name: 'A' }], { size: 6, callMs: 7000 })).toBeNull();
     expect(roster([{ pk, name: 'A' }], { size: 5, callMs: 1 })).toBeNull();
   });
 

@@ -68,3 +68,6 @@ yarn-error.*
 keystore/
 *.keystore
 credentials.json
+
+# build artefacts
+release/

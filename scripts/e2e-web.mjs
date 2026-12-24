@@ -36,7 +36,6 @@ console.log('bob visible to host after', Date.now() - t0, 'ms');
 await shot(A, '02-lobby-host');
 await shot(B, '03-lobby-guest');
 await A.getByRole('radio', { name: /3 by 3/ }).click();
-await A.getByRole('radio', { name: /10 seconds per turn/ }).click();
 await A.getByRole('button', { name: /Start game/ }).click();
 
 const shots = new Set();
@@ -46,14 +45,18 @@ const results = [];
 while (Date.now() < deadline && !(done[0] && done[1])) {
   for (const [i, p] of [A, B].entries()) {
     await closeAds(p);
-    const ready = p.getByRole('button', { name: 'Ready', exact: true });
-    if (await ready.count()) {
+    // Fill the grid like a player: tap a few empty boxes (1, 2, 3...), let the app fill the rest, Ready.
+    const fillRest = p.getByRole('button', { name: 'Fill the rest for me' });
+    if (await fillRest.count()) {
+      for (let k = 0; k < 3; k++) await p.getByRole('button', { name: 'Empty box' }).last().click().catch(() => {});
       if (!shots.has('arrange' + i)) {
         shots.add('arrange' + i);
         await shot(p, '04-arrange-' + i);
       }
-      await ready.click().catch(() => {});
+      await fillRest.click().catch(() => {});
     }
+    const ready = p.getByRole('button', { name: 'Ready', exact: true });
+    if (await ready.count()) await ready.click().catch(() => {});
     if (await p.getByText(/^Your turn/).count()) {
       // cut the first number that isn't cut yet (cells are labelled with just the number until cut)
       const cell = p.getByRole('button', { name: /^\d+$/ }).first();

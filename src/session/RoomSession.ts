@@ -76,8 +76,21 @@ export interface SeedStore {
 interface MySecrets {
   seed: string;
   salt: string;
+  /** Row-major grid. While arranging, 0 = an empty box; once ready it's a full permutation of 1..n². */
   cells: number[];
   ready: boolean;
+}
+
+/** A grid being filled in: right length, each number 1..n² at most once, 0 for empty boxes. */
+function isDraftCard(size: GridSize, cells: unknown): cells is number[] {
+  if (!Array.isArray(cells) || cells.length !== maxNumber(size)) return false;
+  const seen = new Set<number>();
+  for (const n of cells) {
+    if (n === 0) continue;
+    if (!Number.isInteger(n) || n < 1 || n > maxNumber(size) || seen.has(n)) return false;
+    seen.add(n);
+  }
+  return true;
 }
 
 export interface SessionOptions {
@@ -169,6 +182,8 @@ export class RoomSession {
   notices: string[] = [];
   private lastPrune = 0;
   lastSettings: RoundSettings | null = null;
+  /** Player cap the host chose for the first game; "Play again" reuses it. */
+  lastCap: number = MAX_PLAYERS;
   private openedAt: number;
 
   constructor(opts: SessionOptions) {
@@ -366,13 +381,11 @@ export class RoomSession {
     try {
       const raw = this.seeds.get(round);
       const parsed = raw ? JSON.parse(raw) : null;
-      if (parsed && typeof parsed.seed === 'string' && isValidCard(size, parsed.cells)) s = parsed;
+      if (parsed && typeof parsed.seed === 'string' && (parsed.ready ? isValidCard(size, parsed.cells) : isDraftCard(size, parsed.cells))) s = parsed;
     } catch {}
     if (!s) {
-      const seed = this.newSeedHex();
-      const salt = this.newSeedHex();
-      const cells = randomCard(size, new HashRng(hexToBytes(this.newSeedHex()), 'card')).cells;
-      s = { seed, salt, cells, ready: false };
+      // The player fills the grid themselves: start with every box empty.
+      s = { seed: this.newSeedHex(), salt: this.newSeedHex(), cells: new Array(maxNumber(size)).fill(0), ready: false };
       this.seeds.set(round, JSON.stringify(s));
     }
     this.secrets.set(round, s);
@@ -834,6 +847,7 @@ export class RoomSession {
 
   startGame(settings: RoundSettings, cap: number = MAX_PLAYERS): boolean {
     if (!this.canStart(cap)) return false;
+    this.lastCap = cap;
     const players = this.lineup(cap).map((p) => ({ pk: p.pk, name: p.pk === this.me ? this.name : p.name }));
     this.lastHostAction = this.now();
     this.publishRoster(players, settings, []);
@@ -848,30 +862,52 @@ export class RoomSession {
     return { rs, s };
   }
 
-  /** Card arranging (before locking in). */
-  shuffleCard() {
+  /** Card arranging (before locking in): tap a box to put the next number (1, 2, 3, ...) in it. */
+  placeNext(cellIndex: number) {
+    const d = this.draft();
+    if (!d || cellIndex < 0 || cellIndex >= d.s.cells.length || d.s.cells[cellIndex] !== 0) return;
+    const cells = d.s.cells.slice();
+    cells[cellIndex] = Math.max(0, ...cells) + 1;
+    this.saveSecrets(d.rs.round, { ...d.s, cells });
+    this.changed();
+  }
+
+  /** Take back the last number placed. */
+  undoPlace() {
     const d = this.draft();
     if (!d) return;
-    const cells = randomCard(d.rs.settings.size, new HashRng(hexToBytes(this.newSeedHex()), 'card')).cells;
-    this.saveSecrets(d.rs.round, { ...d.s, cells });
+    const top = Math.max(0, ...d.s.cells);
+    if (!top) return;
+    this.saveSecrets(d.rs.round, { ...d.s, cells: d.s.cells.map((n) => (n === top ? 0 : n)) });
     this.changed();
   }
 
-  swapCells(a: number, b: number) {
+  clearCard() {
     const d = this.draft();
-    if (!d || a === b) return;
-    const cells = d.s.cells.slice();
-    if (a < 0 || b < 0 || a >= cells.length || b >= cells.length) return;
-    [cells[a], cells[b]] = [cells[b], cells[a]];
-    this.saveSecrets(d.rs.round, { ...d.s, cells });
+    if (!d) return;
+    this.saveSecrets(d.rs.round, { ...d.s, cells: d.s.cells.map(() => 0) });
     this.changed();
   }
 
-  /** Lock in my card: publishes only its commitment. */
+  /** Fill the remaining empty boxes with the remaining numbers, in random order. */
+  fillRest() {
+    const d = this.draft();
+    if (!d) return;
+    this.saveSecrets(d.rs.round, { ...d.s, cells: this.filled(d.rs.settings.size, d.s.cells) });
+    this.changed();
+  }
+
+  private filled(size: GridSize, cells: number[]): number[] {
+    const used = new Set(cells.filter((n) => n > 0));
+    const rest = randomCard(size, new HashRng(hexToBytes(this.newSeedHex()), 'card')).cells.filter((n) => !used.has(n));
+    return cells.map((n) => (n > 0 ? n : rest.shift()!));
+  }
+
+  /** Lock in my card: publishes only its commitment. Empty boxes (time ran out, bots) are filled randomly. */
   ready() {
     const d = this.draft();
     if (!d) return;
-    const s = { ...d.s, ready: true };
+    const s = { ...d.s, cells: this.filled(d.rs.settings.size, d.s.cells), ready: true };
     this.saveSecrets(d.rs.round, s);
     this.sendCommit(d.rs, s);
     this.changed();

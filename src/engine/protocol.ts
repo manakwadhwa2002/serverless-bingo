@@ -6,8 +6,9 @@ import { MAX_SLOTS } from './turns';
 export const PROTOCOL_VERSION = 2;
 export const MAX_PLAYERS = 5;
 export const MIN_PLAYERS = 2;
-/** Turn time choices (ms) for cutting a number. */
-export const TURN_TIMES = [10000, 20000, 30000] as const;
+/** Time (ms) each player has to cut a number. Fixed: not a setting. */
+export const TURN_MS = 10000;
+const TURN_TIMES = [TURN_MS] as const;
 export const MAX_NAME = 20;
 export const MAX_ROUND = 10000;
 const MAX_ATTEMPTS = 30;

@@ -35,9 +35,9 @@ export const TIMING = {
   /** Re-broadcast own messages for the current round (covers events a relay dropped). */
   rebroadcastEveryMs: 4000,
   /** Time to arrange your card before the app locks it in automatically. */
-  arrangeMs: 45000,
+  arrangeMs: 90000,
   /** Host drops players who have not locked in / revealed within these times. */
-  commitTimeoutMs: 75000,
+  commitTimeoutMs: 120000,
   revealTimeoutMs: 30000,
   /** Pause after the turn order is known before the first turn (also covers the start ad). */
   firstTurnDelayMs: 4000,

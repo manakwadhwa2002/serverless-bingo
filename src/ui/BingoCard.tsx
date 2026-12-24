@@ -32,6 +32,9 @@ export function BingoCard({
   const lines = completedLines(card, cut);
   const inLine = new Set(lines.flat());
   const letters = lettersFor(card.size);
+  const gridW = n * cell + (n - 1) * gap;
+  const step = cell + gap;
+  const thick = Math.max(4, Math.round(cell * 0.09));
   return (
     <View style={[styles.card, { width }]} accessibilityLabel={`Your card, ${lines.length} of ${letters.length} lines complete`}>
       <View style={[styles.row, { gap, justifyContent: 'center' }]}>
@@ -44,12 +47,14 @@ export function BingoCard({
           );
         })}
       </View>
+      <View style={{ position: 'relative' }}>
       {[...Array(n)].map((_, r) => (
         <View key={r} style={[styles.row, { gap, marginTop: gap }]}>
           {[...Array(n)].map((_, c) => {
             const idx = r * n + c;
             const num = card.cells[idx];
-            const isCut = cut.has(num);
+            const empty = num === 0;
+            const isCut = !empty && cut.has(num);
             const lined = inLine.has(idx);
             const isSel = selected === idx;
             const isLast = lastCut === num;
@@ -59,7 +64,7 @@ export function BingoCard({
                 disabled={disabled || !onTap}
                 onPress={() => onTap?.(num, idx)}
                 accessibilityRole="button"
-                accessibilityLabel={`${num}${isCut ? ', cut' : ''}${lined ? ', in a completed line' : ''}`}
+                accessibilityLabel={empty ? 'Empty box' : `${num}${isCut ? ', cut' : ''}${lined ? ', in a completed line' : ''}`}
                 style={({ pressed }) => [
                   styles.cell,
                   { width: cell, height: cell },
@@ -69,13 +74,31 @@ export function BingoCard({
                   pressed && { transform: [{ scale: 0.94 }] },
                 ]}
               >
-                <Text style={[styles.num, { fontSize }, isCut && { color: lined ? colors.ink : '#4B4380' }]}>{num}</Text>
+                {!empty && <Text style={[styles.num, { fontSize }, isCut && { color: lined ? colors.ink : '#4B4380' }]}>{num}</Text>}
                 {isCut && <Text style={[styles.cross, { fontSize: cell * 0.8, lineHeight: cell }]}>╳</Text>}
               </Pressable>
             );
           })}
         </View>
       ))}
+      {/* A strike line through every completed row, column and diagonal. */}
+      {lines.map((line, i) => {
+        const first = line[0];
+        const last = line[line.length - 1];
+        const r0 = Math.floor(first / n);
+        const c0 = first % n;
+        const r1 = Math.floor(last / n);
+        const c1 = last % n;
+        let style: object;
+        if (r0 === r1) style = { left: 0, width: gridW, top: gap + r0 * step + cell / 2 - thick / 2, height: thick };
+        else if (c0 === c1) style = { top: gap, height: gridW, left: c0 * step + cell / 2 - thick / 2, width: thick };
+        else {
+          const len = Math.SQRT2 * gridW;
+          style = { width: len, height: thick, left: (gridW - len) / 2, top: gap + gridW / 2 - thick / 2, transform: [{ rotate: c0 === 0 ? '45deg' : '-45deg' }] };
+        }
+        return <View key={i} pointerEvents="none" style={[styles.strike, style]} />;
+      })}
+      </View>
     </View>
   );
 }
@@ -90,5 +113,6 @@ const styles = StyleSheet.create({
   num: { fontWeight: '800', color: colors.ink, fontVariant: ['tabular-nums'] },
   cross: { position: 'absolute', color: 'rgba(60,40,140,0.35)', fontWeight: '300', textAlign: 'center' },
   sel: { borderWidth: 4, borderColor: colors.accent },
+  strike: { position: 'absolute', backgroundColor: colors.danger, borderRadius: 4, opacity: 0.85 },
   last: { borderWidth: 3, borderColor: colors.danger },
 });

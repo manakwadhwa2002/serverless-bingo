@@ -159,19 +159,60 @@ describe('honest games', () => {
     expect(net.peers[0].view().phase).not.toBe('committing');
   });
 
-  it('arranging: swap and shuffle change my card until I lock in', () => {
+  it('arranging: grid starts empty; taps fill 1..n² in order; undo/clear; locked after Ready', () => {
     const net = makeNet(2, false);
-    net.peers[0].startGame(SETTINGS);
+    net.peers[0].startGame({ size: 3, callMs: 10000 });
     net.bus.flush();
     const p = net.peers[1];
-    const before = p.view().myCard!.cells.slice();
-    p.swapCells(0, 1);
-    expect(p.view().myCard!.cells.slice(0, 2)).toEqual([before[1], before[0]]);
+    expect(p.view().myCard!.cells).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    p.placeNext(4);
+    p.placeNext(0);
+    p.placeNext(0); // already filled: ignored
+    p.placeNext(8);
+    expect(p.view().myCard!.cells).toEqual([2, 0, 0, 0, 1, 0, 0, 0, 3]);
+    p.undoPlace();
+    expect(p.view().myCard!.cells).toEqual([2, 0, 0, 0, 1, 0, 0, 0, 0]);
+    for (const i of [1, 2, 3, 5, 6, 7, 8]) p.placeNext(i);
+    expect(p.view().myCard!.cells).toEqual([2, 3, 4, 5, 1, 6, 7, 8, 9]);
+    p.clearCard();
+    expect(p.view().myCard!.cells.every((n) => n === 0)).toBe(true);
+    for (let i = 0; i < 9; i++) p.placeNext(i);
     p.ready();
     const locked = p.view().myCard!.cells.slice();
-    p.swapCells(2, 3);
-    p.shuffleCard();
+    expect(locked).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    p.undoPlace();
+    p.clearCard();
+    p.placeNext(0);
     expect(p.view().myCard!.cells).toEqual(locked);
+  });
+
+  it('a half-filled grid is completed automatically when time runs out', () => {
+    const net = makeNet(2, false);
+    net.peers[0].startGame({ size: 3, callMs: 10000 });
+    net.bus.flush();
+    const p = net.peers[1];
+    p.placeNext(0);
+    p.placeNext(1);
+    net.peers[0].ready();
+    run(net, TIMING.arrangeMs + 1000, { play: false });
+    const cells = p.view().myCard!.cells;
+    expect(p.view().myReady).toBe(true);
+    expect(cells.slice(0, 2)).toEqual([1, 2]);
+    expect([...cells].sort((x, y) => x - y)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it('a partly filled grid survives an app restart', () => {
+    const net = makeNet(2, false);
+    net.peers[0].startGame({ size: 3, callMs: 10000 });
+    net.bus.flush();
+    const old = net.peers[1];
+    old.placeNext(3);
+    old.placeNext(7);
+    old.close();
+    net.bus.leave(old.me);
+    const fresh = new RoomSession({ transport: net.bus.join(old.me), roomId: ROOM, hostPk: pkOf(0), name: 'P1', newSeedHex: newSeed, now: () => net.clock.t, seeds: net.stores[1] });
+    for (const h of net.history) net.bus.sendTo(h.from, old.me, h.payload);
+    expect(fresh.view().myCard!.cells).toEqual([0, 0, 0, 1, 0, 0, 0, 2, 0]);
   });
 
   it('host can start another round; late joiner joins the next round only', () => {

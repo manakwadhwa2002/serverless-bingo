@@ -24,7 +24,7 @@ Every phone is a full referee.
 | Spam / DoS | Strict schema validation, size limits, per-sender rate limits, max 5 players, host can remove people. |
 | Reconnects | Room events stay on relays for 6 hours (NIP-40 expiry), and commit seeds are saved locally, so a restarted app rebuilds its state. |
 
-Rules: the classic turn-by-turn BINGO. Each player arranges 1–25 on their own 5×5 grid (or 1–16 / 1–9 on 4×4 / 3×3). Players take turns cutting a number, and it's cut on every grid. Each completed row, column or diagonal strikes a letter of B-I-N-G-O. Five lines win.
+Rules: the classic turn-by-turn BINGO. Each player fills their own 5×5 grid with 1–25 by tapping boxes in the order they choose (or 1–16 / 1–9 on 4×4 / 3×3). Players take turns cutting a number, and it's cut on every grid. Each completed row, column or diagonal strikes a letter of B-I-N-G-O. Five lines win.
 
 ## Project layout
 

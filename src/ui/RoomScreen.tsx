@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { GridSize, lettersFor, maxNumber, targetLines } from '../engine/card';
 import { RoundSettings } from '../engine/fairness';
-import { MAX_PLAYERS, TURN_TIMES } from '../engine/protocol';
+import { MAX_PLAYERS, TURN_MS } from '../engine/protocol';
 import { inviteWebLink, RoomInvite } from '../net/links';
 import { RoomSession, SessionView } from '../session/RoomSession';
 import { useAds } from '../ads/AdProvider';
@@ -61,7 +61,7 @@ export function RoomScreen({ invite, name, practiceBots, prefs, onPrefs, onExit 
         {!practiceBots && !v.isHost && !v.round && !v.hostOnline ? (
           <HostMissing v={v} width={contentWidth} onExit={exit} />
         ) : (
-          <RoomBody session={session} v={v} invite={invite} practice={practiceBots > 0} width={contentWidth} prefs={prefs} onPrefs={onPrefs} toast={showToast} />
+          <RoomBody session={session} v={v} invite={invite} practice={practiceBots > 0} width={contentWidth} prefs={prefs} onPrefs={onPrefs} toast={showToast} onExit={exit} />
         )}
       </Shell>
       {toast && (
@@ -136,6 +136,7 @@ function RoomBody({
   prefs,
   onPrefs,
   toast,
+  onExit,
 }: {
   session: RoomSession;
   v: SessionView;
@@ -145,6 +146,7 @@ function RoomBody({
   prefs: Prefs;
   onPrefs: (p: Prefs) => void;
   toast: (t: string) => void;
+  onExit: () => void;
 }) {
   const ads = useAds();
   const rs = v.round;
@@ -203,7 +205,25 @@ function RoomBody({
           <Text style={s.dim}>No numbers were cut, so no one gained anything.</Text>
         </Section>
       )}
-      {showLobby && <Lobby session={session} v={v} invite={invite} practice={practice} toast={toast} />}
+      {showLobby && (v.round ? <AfterGame session={session} v={v} onExit={onExit} /> : <Lobby session={session} v={v} invite={invite} practice={practice} toast={toast} />)}
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- after a game
+
+/** After a round: only "Play again" (host, same grid and players) and "Exit" (home, where a new game can be made). */
+function AfterGame({ session, v, onExit }: { session: RoomSession; v: SessionView; onExit: () => void }) {
+  const settings = session.lastSettings;
+  const canAgain = v.isHost && !!settings && session.canStart(session.lastCap);
+  return (
+    <View style={{ gap: 10 }}>
+      {v.isHost ? (
+        <Button title={canAgain ? 'Play again' : 'Waiting for players…'} disabled={!canAgain} onPress={() => settings && session.startGame(settings, session.lastCap)} />
+      ) : (
+        <Text style={[s.body, { textAlign: 'center' }]}>Waiting for the host to play again…</Text>
+      )}
+      <Button title="Exit" kind="secondary" onPress={onExit} />
     </View>
   );
 }
@@ -213,11 +233,10 @@ function RoomBody({
 function Lobby({ session, v, invite, practice, toast }: { session: RoomSession; v: SessionView; invite: RoomInvite; practice: boolean; toast: (t: string) => void }) {
   const last = session.lastSettings;
   const [size, setSize] = useState<GridSize>(last?.size ?? 5);
-  const [callMs, setCallMs] = useState<number>(last?.callMs ?? 20000);
   const [cap, setCap] = useState<number>(MAX_PLAYERS);
   const link = inviteWebLink(invite);
   const lineup = session.lineup(cap);
-  const settings: RoundSettings = { size, callMs };
+  const settings: RoundSettings = { size, callMs: TURN_MS };
   const played = !!v.round;
 
   const share = async () => {
@@ -227,7 +246,7 @@ function Lobby({ session, v, invite, practice, toast }: { session: RoomSession; 
 
   return (
     <>
-      {!practice && (
+      {!practice && !played && (
         <Section title="Invite friends">
           <Text style={s.body}>Share this link. Anyone with it can join from a phone or browser — no account needed.</Text>
           <View style={{ flexDirection: 'row', gap: 10 }}>
@@ -279,13 +298,7 @@ function Lobby({ session, v, invite, practice, toast }: { session: RoomSession; 
           <Text style={s.dim}>
             Numbers 1–{maxNumber(size)}. Complete {targetLines(size)} lines (rows, columns or diagonals) to spell {lettersFor(size)}.
           </Text>
-          <Text style={s.label}>Time per turn</Text>
-          <View style={s.chips}>
-            {TURN_TIMES.map((ms) => (
-              <Chip key={ms} text={`${ms / 1000}s`} active={callMs === ms} onPress={() => setCallMs(ms)} label={`${ms / 1000} seconds per turn`} />
-            ))}
-          </View>
-          {!practice && (
+          {!practice && !played && (
             <>
               <Text style={s.label}>Number of players</Text>
               <View style={s.chips}>
@@ -315,7 +328,6 @@ function Lobby({ session, v, invite, practice, toast }: { session: RoomSession; 
 
 function Game({ session, v, width, prefs, toast }: { session: RoomSession; v: SessionView; width: number; prefs: Prefs; onPrefs: (p: Prefs) => void; toast: (t: string) => void }) {
   const rs = v.round!;
-  const [sel, setSel] = useState<number | null>(null);
   const card = v.myCard;
   const prevTurn = useRef(false);
   useEffect(() => {
@@ -326,26 +338,25 @@ function Game({ session, v, width, prefs, toast }: { session: RoomSession; v: Se
   if (!card) return null;
 
   if (v.phase === 'committing' && !v.myReady) {
-    const onTap = (_n: number, idx: number) => {
-      if (sel === null) setSel(idx);
-      else {
-        session.swapCells(sel, idx);
-        setSel(null);
-      }
-    };
+    const total = card.cells.length;
+    const placed = card.cells.filter((n) => n > 0).length;
+    const full = placed === total;
     return (
       <>
-        <Section title="Arrange your grid">
-          <Text style={s.body}>
-            Tap two numbers to swap them, or shuffle. Your grid stays secret — only a sealed fingerprint of it is shared, so nobody can see it or change it later.
-          </Text>
+        <Section title="Fill your grid">
+          <Text style={s.body}>{full ? 'All set — tap Ready.' : `Tap the boxes in any order to place ${placed + 1}${placed + 1 < total ? `, ${placed + 2}, …` : ''} up to ${total}.`}</Text>
           <Text style={s.dim}>Locks in automatically in {Math.ceil(v.msToAutoReady / 1000)}s.</Text>
         </Section>
-        <BingoCard card={card} cut={new Set()} width={width} onTap={onTap} selected={sel} />
+        <BingoCard card={card} cut={new Set()} width={width} onTap={(_n, idx) => session.placeNext(idx)} />
         <View style={{ flexDirection: 'row', gap: 10 }}>
-          <Button title="Shuffle" kind="secondary" onPress={() => (setSel(null), session.shuffleCard())} style={{ flex: 1 }} />
-          <Button title="Ready" onPress={() => (setSel(null), session.ready())} style={{ flex: 2 }} />
+          <Button title="Undo" kind="secondary" disabled={placed === 0} onPress={() => session.undoPlace()} style={{ flex: 1 }} />
+          <Button title="Clear" kind="secondary" disabled={placed === 0} onPress={() => session.clearCard()} style={{ flex: 1 }} />
         </View>
+        {full ? (
+          <Button title="Ready" onPress={() => session.ready()} />
+        ) : (
+          <Button title="Fill the rest for me" kind="ghost" onPress={() => session.fillRest()} />
+        )}
       </>
     );
   }
@@ -354,9 +365,6 @@ function Game({ session, v, width, prefs, toast }: { session: RoomSession; v: Se
     return (
       <>
         <Section title={v.phase === 'committing' ? 'Waiting for everyone to lock in' : 'Picking the turn order fairly'}>
-          <Text style={s.body}>
-            Every phone adds a secret random number; the turn order comes from all of them combined, so no one — not even the host — can rig it.
-          </Text>
           {rs.players.map((p) => {
             const done = v.phase === 'committing' ? rs.commits[p.pk] !== undefined : rs.reveals[p.pk] !== undefined;
             return (
@@ -417,28 +425,27 @@ function Game({ session, v, width, prefs, toast }: { session: RoomSession; v: Se
       )}
 
       <BingoCard card={card} cut={v.cutSet} width={width} onTap={onTap} disabled={finished} lastCut={lastCut?.n} />
-      <Text style={[s.dim, { textAlign: 'center' }]}>
-        Lines: {Math.min(v.myLines.length, targetLines(card.size))}/{targetLines(card.size)} · cut {v.cuts.length}/{maxNumber(card.size)}
-      </Text>
 
-      <Section title="Turn order">
-        {v.turnOrder.map((pk, i) => {
-          const out = rs.out.has(pk);
-          return (
-            <Text key={pk} style={[s.body, out && { opacity: 0.45, textDecorationLine: 'line-through' }]} numberOfLines={1}>
-              {v.currentCaller === pk ? '▶ ' : `${i + 1}. `}
-              {session.nameOf(pk)}
-              {pk === v.me ? ' (you)' : ''}
-              {rs.disqualified.has(pk) ? '  ⚠️ disqualified' : out ? '  (left)' : ''}
+      {!finished && (
+        <Section title="Turn order">
+          {v.turnOrder.map((pk, i) => {
+            const out = rs.out.has(pk);
+            return (
+              <Text key={pk} style={[s.body, out && { opacity: 0.45, textDecorationLine: 'line-through' }]} numberOfLines={1}>
+                {v.currentCaller === pk ? '▶ ' : `${i + 1}. `}
+                {session.nameOf(pk)}
+                {pk === v.me ? ' (you)' : ''}
+                {rs.disqualified.has(pk) ? '  ⚠️ disqualified' : out ? '  (left)' : ''}
+              </Text>
+            );
+          })}
+          {rs.warnings.slice(-3).map((w, i) => (
+            <Text key={i} style={[s.dim, { color: colors.danger }]}>
+              ⚠️ {w}
             </Text>
-          );
-        })}
-        {rs.warnings.slice(-3).map((w, i) => (
-          <Text key={i} style={[s.dim, { color: colors.danger }]}>
-            ⚠️ {w}
-          </Text>
-        ))}
-      </Section>
+          ))}
+        </Section>
+      )}
     </>
   );
 }
@@ -467,13 +474,10 @@ function Result({ session, v, width }: { session: RoomSession; v: SessionView; w
       <Text style={[s.dim, { textAlign: 'center' }, iWon && { color: colors.ink }]}>{why}</Text>
       {winnerCells && (
         <View style={{ marginTop: 8, gap: 6 }}>
-          <Text style={s.dim}>{winnerName}'s grid (checked against the fingerprint they sealed before the game):</Text>
+          <Text style={s.dim}>{winnerName}'s grid:</Text>
           <BingoCard card={{ size: rs.settings.size, cells: winnerCells }} cut={cutAtWin} width={Math.min(width - 32, 260)} disabled />
         </View>
       )}
-      <Text style={[s.proof, iWon && { color: colors.ink }]} selectable>
-        Fairness proof · seed {rs.derived!.seedHex.slice(0, 16)}… · verified independently on every phone
-      </Text>
     </View>
   );
 }

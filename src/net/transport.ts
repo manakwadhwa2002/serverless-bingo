@@ -6,7 +6,10 @@ import type { Envelope } from '../engine/protocol';
  */
 export interface Transport {
   readonly selfPk: string;
-  publish(env: Envelope, replaceKey: string): void;
+  /** Resolves once at least one relay accepted the event (or after a short timeout). */
+  publish(env: Envelope, replaceKey: string): Promise<void>;
+  /** Re-open subscriptions (e.g. when the app returns to the foreground). */
+  reconnect?(): void;
   /** `ts` is the sender-signed timestamp in ms, when the transport has one. */
   subscribe(handler: (sender: string, raw: unknown, ts?: number) => void): () => void;
   status(): TransportStatus;

@@ -58,8 +58,9 @@ export class MemoryBus {
 export class MemoryTransport implements Transport {
   constructor(readonly selfPk: string, private bus: MemoryBus) {}
 
-  publish(env: Envelope): void {
+  publish(env: Envelope): Promise<void> {
     this.bus.broadcast(this.selfPk, env);
+    return Promise.resolve();
   }
 
   subscribe(handler: Handler): () => void {

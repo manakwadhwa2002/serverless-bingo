@@ -28,7 +28,10 @@
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
-      "permissions": ["android.permission.INTERNET", "android.permission.VIBRATE"],
+      "permissions": [
+        "android.permission.INTERNET",
+        "android.permission.VIBRATE"
+      ],
       "blockedPermissions": [
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
@@ -48,6 +51,9 @@
     },
     "experiments": {
       "baseUrl": "/serverless-bingo"
-    }
+    },
+    "plugins": [
+      "./plugins/withReleaseSigning.js"
+    ]
   }
 }

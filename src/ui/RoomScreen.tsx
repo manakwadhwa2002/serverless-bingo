@@ -110,6 +110,8 @@ function RoomBody({
   const ads = useAds();
   const rs = v.round;
   const adsShown = useRef(new Set<string>());
+  const endAdTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => void (endAdTimer.current && clearTimeout(endAdTimer.current)), []);
 
   // Ads at game start and game end. They overlay the screen but never pause the shared clock.
   useEffect(() => {
@@ -122,13 +124,33 @@ function RoomBody({
     }
     if (v.phase === 'finished' && !adsShown.current.has(endKey)) {
       adsShown.current.add(endKey);
-      setTimeout(() => ads.showInterstitial('game_end'), 2500); // let players see the result first
+      endAdTimer.current = setTimeout(() => ads.showInterstitial('game_end'), 2500); // let players see the result first
     }
   }, [rs?.round, v.phase, v.inRound]);
 
-  const showLobby = !rs || v.phase === 'finished' || v.phase === 'aborted';
+  const showLobby = !v.hostCheated && (!rs || v.phase === 'finished' || v.phase === 'aborted');
   return (
     <View style={{ gap: 16, width, alignSelf: 'center' }}>
+      {v.hostCheated && (
+        <Section title="Room closed">
+          <Text style={[s.body, { color: colors.danger, fontWeight: '800' }]}>The host broke the rules: {v.hostCheated}</Text>
+          <Text style={s.dim}>To protect fair play this room can't continue. Leave and start a new game.</Text>
+        </Section>
+      )}
+      {(v.redeals > 0 || v.notices.length > 0) && (
+        <View style={s.notice} accessibilityLiveRegion="polite">
+          {v.redeals > 0 && (
+            <Text style={s.noticeText}>
+              ⚠️ Re-dealt {v.redeals} time{v.redeals > 1 ? 's' : ''}. Removed for stalling or cheating: {v.banned.map(session.nameOf).join(', ') || '—'}
+            </Text>
+          )}
+          {v.notices.map((n, i) => (
+            <Text key={i} style={s.noticeText}>
+              ⚠️ {n}
+            </Text>
+          ))}
+        </View>
+      )}
       {rs && v.phase !== 'aborted' && v.inRound && <Game session={session} v={v} width={width} prefs={prefs} onPrefs={onPrefs} toast={toast} />}
       {rs && !v.inRound && v.phase !== 'finished' && v.phase !== 'aborted' && (
         <Section title="Game in progress">
@@ -485,6 +507,8 @@ const s = StyleSheet.create({
   boardHead: { width: 22, fontWeight: '900', fontSize: 16 },
   boardCell: { width: 28, height: 28, borderRadius: 6, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.06)' },
   boardText: { color: colors.textDim, fontSize: 11, fontWeight: '700' },
+  notice: { backgroundColor: 'rgba(255,92,122,0.15)', borderColor: colors.danger, borderWidth: 1, borderRadius: radius.m, padding: 12, gap: 6 },
+  noticeText: { color: colors.text, fontSize: 13, lineHeight: 19 },
   toast: { position: 'absolute', bottom: 24, left: 24, right: 24, backgroundColor: '#000C', padding: 14, borderRadius: 12, alignItems: 'center' },
   toastText: { color: '#fff', fontWeight: '700', textAlign: 'center' },
 });

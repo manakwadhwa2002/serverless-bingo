@@ -3,6 +3,7 @@ import { finalizeEvent, getPublicKey, verifyEvent, type Event } from 'nostr-tool
 import type { Envelope } from '../engine/protocol';
 import { EVENT_KIND, EVENT_TTL_SECONDS, RELAYS } from '../config';
 import { decryptJson, encryptJson, MAX_CIPHERTEXT_CHARS, roomTopic } from './roomCrypto';
+import { hmacSha256, bytesToHex } from '../engine/hash';
 import type { Transport, TransportStatus } from './transport';
 
 type Handler = (sender: string, raw: unknown, ts?: number) => void;
@@ -21,6 +22,10 @@ export class NostrTransport implements Transport {
   private sub: { close: () => void } | null = null;
   private closed = false;
   private connected = new Set<string>();
+  private reopenTimer: ReturnType<typeof setTimeout> | null = null;
+  private backoffMs = 2000;
+  private opened = 0;
+  private health: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private readonly roomId: string,
@@ -34,13 +39,44 @@ export class NostrTransport implements Transport {
     this.pool.onRelayConnectionSuccess = (url) => this.connected.add(url);
     this.pool.onRelayConnectionFailure = (url) => this.connected.delete(url);
     this.open();
+    this.health = setInterval(() => {
+      if (this.status().connected < this.relays.length) this.scheduleReopen();
+      else this.backoffMs = 2000;
+    }, 20000);
   }
 
   private open() {
-    const since = Math.floor(Date.now() / 1000) - EVENT_TTL_SECONDS;
+    if (this.closed) return;
+    // First open fetches the room's history; re-opens only need the recent window.
+    const lookback = this.opened++ === 0 ? EVENT_TTL_SECONDS : 600;
+    const since = Math.floor(Date.now() / 1000) - lookback;
     this.sub = this.pool.subscribeMany(this.relays, { kinds: [EVENT_KIND], '#t': [this.topic], since }, {
-      onevent: (ev: Event) => this.onEvent(ev),
+      onevent: (ev: Event) => {
+        this.backoffMs = 2000;
+        this.onEvent(ev);
+      },
+      // nostr-tools drops relays whose first connection failed; when any relay's subscription
+      // closes, re-subscribe to all of them with backoff so a flaky start never leaves us deaf.
+      onclose: () => this.scheduleReopen(),
     });
+  }
+
+  private scheduleReopen() {
+    if (this.closed || this.reopenTimer) return;
+    this.reopenTimer = setTimeout(() => {
+      this.reopenTimer = null;
+      this.reconnect();
+    }, this.backoffMs);
+    this.backoffMs = Math.min(this.backoffMs * 2, 30000);
+  }
+
+  /** Close and re-open the subscription on every relay. Duplicates are filtered by event id. */
+  reconnect() {
+    if (this.closed) return;
+    try {
+      this.sub?.close();
+    } catch {}
+    this.open();
   }
 
   private onEvent(ev: Event) {
@@ -65,15 +101,18 @@ export class NostrTransport implements Transport {
     }
   }
 
-  publish(env: Envelope, replaceKey: string): void {
-    if (this.closed) return;
+  publish(env: Envelope, replaceKey: string): Promise<void> {
+    if (this.closed) return Promise.resolve();
     const now = Math.floor(Date.now() / 1000);
+    // The replaceable-event key is keyed with the room secret so relays can't read round numbers
+    // or message types from it.
+    const d = bytesToHex(hmacSha256(this.key, `sbingo/d/v1|${replaceKey}`)).slice(0, 40);
     const ev = finalizeEvent(
       {
         kind: EVENT_KIND,
         created_at: now,
         tags: [
-          ['d', `${this.topic}:${replaceKey}`],
+          ['d', d],
           ['t', this.topic],
           ['expiration', String(now + EVENT_TTL_SECONDS)],
         ],
@@ -82,9 +121,13 @@ export class NostrTransport implements Transport {
       this.sk,
     );
     this.seen.add(ev.id);
-    // Local loopback so our own state never waits on the network.
-    queueMicrotask(() => this.emit(this.selfPk, env));
-    for (const p of this.pool.publish(this.relays, ev)) p.catch(() => {});
+    // Local loopback so our own state never waits on the network. Same (second-granular)
+    // timestamp the relays will show everyone else, so all peers compute the same start time.
+    queueMicrotask(() => this.emit(this.selfPk, env, now * 1000));
+    const sends = this.pool.publish(this.relays, ev).map((p) => p.then(() => undefined));
+    for (const p of sends) p.catch(() => {});
+    const timeout = new Promise<void>((resolve) => setTimeout(resolve, 2500));
+    return Promise.race([Promise.any(sends).catch(() => undefined), timeout]);
   }
 
   subscribe(handler: Handler): () => void {
@@ -106,6 +149,8 @@ export class NostrTransport implements Transport {
     if (this.closed) return;
     this.closed = true;
     this.handlers.clear();
+    if (this.reopenTimer) clearTimeout(this.reopenTimer);
+    if (this.health) clearInterval(this.health);
     try {
       this.sub?.close();
       this.pool.destroy();

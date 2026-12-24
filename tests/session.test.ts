@@ -328,3 +328,103 @@ describe('adversarial peers', () => {
     expect(net.peers[1].currentRound).toBe(0);
   });
 });
+
+describe('audit regressions (abort-to-reroll attacks)', () => {
+  it('A1: last revealer who sends a bogus commit-set hash is blamed and loses their seat', () => {
+    const net = makeNet(3);
+    const cheater = net.peers[2].me;
+    net.bus.filter = (from, _to, p) => !(from === cheater && p.m.t === 'reveal');
+    net.peers[0].startGame(SETTINGS);
+    run(net, 3000);
+    // everyone else has revealed; cheater "peeks" and sends a reveal with a wrong ch
+    net.bus.filter = () => true;
+    net.bus.broadcast(cheater, { v: 1, room: ROOM, m: { t: 'reveal', round: 1, ch: 'e'.repeat(64), s: '0'.repeat(64) } });
+    net.bus.flush();
+    for (const p of net.peers.slice(0, 2)) {
+      expect(p.rounds.get(1)!.aborted?.blame).toEqual([cheater]);
+      expect(p.banned.has(cheater)).toBe(true);
+      expect(p.view().redeals).toBe(1);
+    }
+    // host restarts automatically without the cheater, and the cheater can't be in the line-up again
+    run(net, gameLength(SETTINGS));
+    const host = net.peers[0];
+    expect(host.lineup().map((p) => p.pk)).not.toContain(cheater);
+    expect(host.view().round!.players.map((p) => p.pk)).not.toContain(cheater);
+    expectConsistentFinish(net.peers.slice(0, 2));
+  });
+
+  it('A2: host sending a conflicting line-up after secrets are sealed ends the room (no re-deal)', () => {
+    const net = makeNet(3);
+    const host = net.peers[0];
+    net.bus.filter = (from, _to, p) => !(from === host.me && p.m.t === 'reveal');
+    host.startGame(SETTINGS);
+    run(net, 3000);
+    const rs = net.peers[1].view().round!;
+    expect(rs.ch).toBeDefined();
+    net.bus.broadcast(host.me, {
+      v: 1,
+      room: ROOM,
+      m: { t: 'roster', round: 1, players: [{ pk: host.me, name: 'P0' }, { pk: net.peers[1].me, name: 'P1' }], settings: SETTINGS, removed: [] },
+    });
+    net.bus.flush();
+    for (const p of net.peers.slice(1)) {
+      expect(p.view().hostCheated).toBeTruthy();
+    }
+    // further rosters from the host are ignored by peers
+    net.bus.broadcast(host.me, {
+      v: 1,
+      room: ROOM,
+      m: { t: 'roster', round: 2, players: [{ pk: host.me, name: 'P0' }, { pk: net.peers[1].me, name: 'P1' }], settings: SETTINGS, removed: [] },
+    });
+    net.bus.flush();
+    expect(net.peers[1].currentRound).toBe(1);
+  });
+
+  it('host that never reveals is flagged by peers after the timeout', () => {
+    const net = makeNet(3);
+    const host = net.peers[0];
+    net.bus.filter = (from, _to, p) => !(from === host.me && p.m.t === 'reveal');
+    host.startGame(SETTINGS);
+    run(net, TIMING.revealTimeoutMs + 20000);
+    for (const p of net.peers.slice(1)) expect(p.view().hostCheated).toMatch(/host stopped responding/i);
+  });
+
+  it('replacement blame comes from local observation, not the host-supplied "removed" list', () => {
+    const net = makeNet(3);
+    const [host, innocent, staller] = net.peers;
+    net.bus.filter = (from, _to, p) => !(from === staller.me && p.m.t === 'reveal');
+    host.startGame(SETTINGS);
+    run(net, 3000);
+    net.bus.broadcast(host.me, {
+      v: 1,
+      room: ROOM,
+      m: { t: 'roster', round: 2, players: [{ pk: host.me, name: 'P0' }, { pk: staller.me, name: 'P2' }], settings: SETTINGS, removed: [innocent.me] },
+    });
+    net.bus.flush();
+    expect(innocent.rounds.get(1)!.aborted?.blame).toEqual([staller.me]);
+    expect(innocent.banned.has(innocent.me)).toBe(false);
+    expect(innocent.banned.has(staller.me)).toBe(true);
+    expect(innocent.view().notices.join(' ')).toMatch(/re-admitted/);
+  });
+
+  it('backdated hellos cannot jump the seat queue', () => {
+    const net = makeNet(2);
+    const host = net.peers[0];
+    const sybil = 'f'.repeat(64);
+    net.clock.t += 5000;
+    host.receive(sybil, { v: 1, room: ROOM, m: { t: 'hello', name: 'Sybil' } }, net.clock.t - 5 * 3600 * 1000);
+    host.receive(sybil, { v: 1, room: ROOM, m: { t: 'hello', name: 'Sybil' } }, net.clock.t);
+    expect(host.lineup().map((p) => p.pk)).toContain(sybil);
+    const order = host.lineup().map((p) => p.pk);
+    expect(order.indexOf(net.peers[1].me)).toBeLessThan(order.indexOf(sybil));
+  });
+
+  it('a replayed old "leave" does not override a newer hello', () => {
+    const net = makeNet(2);
+    const host = net.peers[0];
+    const pk = net.peers[1].me;
+    host.receive(pk, { v: 1, room: ROOM, m: { t: 'hello', name: 'P1' } }, net.clock.t);
+    host.receive(pk, { v: 1, room: ROOM, m: { t: 'leave' } }, net.clock.t - 60000);
+    expect(host.peers.get(pk)!.left).toBe(false);
+  });
+});

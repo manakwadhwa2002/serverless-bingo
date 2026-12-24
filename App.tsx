@@ -40,7 +40,16 @@ export default function App() {
       }
       setReady(true);
     })();
-    if (isWeb) return;
+    if (isWeb) {
+      // A different invite pasted into the address bar only changes the hash.
+      const onHash = () => {
+        const inv = parseInvite(window.location.hash);
+        if (inv) setScreen((cur) => (cur.kind === 'room' && cur.invite.roomId === inv.roomId ? cur : { kind: 'home' }));
+        if (inv) setPending(inv);
+      };
+      window.addEventListener('hashchange', onHash);
+      return () => window.removeEventListener('hashchange', onHash);
+    }
     const sub = Linking.addEventListener('url', ({ url }) => {
       const inv = parseInvite(url);
       if (inv) setPending(inv);

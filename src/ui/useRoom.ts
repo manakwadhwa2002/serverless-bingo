@@ -26,7 +26,7 @@ export function useRoom(invite: RoomInvite, name: string, practiceBots = 0): Roo
   const [session, setSession] = useState<RoomSession | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [, force] = useReducer((x: number) => x + 1, 0);
-  const cleanupRef = useRef<() => void>(() => {});
+  const cleanupRef = useRef<(leaving?: Promise<void>) => void>(() => {});
 
   useEffect(() => {
     let cancelled = false;
@@ -66,13 +66,19 @@ export function useRoom(invite: RoomInvite, name: string, practiceBots = 0): Roo
           }
           force();
         }, 250);
-        const appSub = AppState.addEventListener('change', (st) => st === 'active' && s.tick());
-        cleanupRef.current = () => {
+        const appSub = AppState.addEventListener('change', (st) => {
+          if (st !== 'active') return;
+          s.reconnect(); // sockets often die while the app is in the background
+          s.tick();
+        });
+        cleanupRef.current = (leaving?: Promise<void>) => {
           clearInterval(timer);
           appSub.remove();
           s.close();
           bots.forEach((b) => b.close());
-          closeTransport();
+          // Give the "leave" message a moment to reach a relay before closing sockets.
+          if (leaving) leaving.finally(closeTransport);
+          else closeTransport();
         };
         if (cancelled) cleanupRef.current();
         else setSession(s);
@@ -96,8 +102,8 @@ export function useRoom(invite: RoomInvite, name: string, practiceBots = 0): Roo
     session,
     error,
     leave: () => {
-      session?.leave();
-      cleanupRef.current();
+      const leaving = session?.leave();
+      cleanupRef.current(leaving);
       cleanupRef.current = () => {};
     },
   };

@@ -16,6 +16,8 @@ export interface PeerInfo {
   lastSeen: number;
   left: boolean;
   joinedAt: number;
+  /** Signed timestamp of the latest hello/leave, to order presence updates. */
+  presenceTs: number;
 }
 
 export interface RoundState {
@@ -34,7 +36,7 @@ export interface RoundState {
   derived?: DerivedRound;
   startAt?: number;
   finished?: { reason: 'claim' | 'auto'; claimedBy: string[]; atIndex: number };
-  aborted?: { reason: string; blame: string[] };
+  aborted?: { reason: string; blame: string[]; tentative?: boolean };
   falseClaims: string[];
   pendingClaims: { pk: string; i: number }[];
   heldReveals: { sender: string; msg: Extract<Message, { t: 'reveal' }>; ts: number }[];
@@ -74,6 +76,11 @@ export interface SessionView {
   msToStart: number;
   winners: string[];
   relays: { connected: number; total: number };
+  /** Set when the host was caught cheating; the room is over. */
+  hostCheated: string | null;
+  banned: string[];
+  redeals: number;
+  notices: string[];
   nameOf: (pk: string) => string;
 }
 
@@ -105,6 +112,12 @@ export class RoomSession {
   private lastHostAction = -Infinity;
   private closed = false;
   private kicked = new Set<string>();
+  /** Players caught cheating or stalling after secrets were sealed. Out for the rest of the room. */
+  banned = new Set<string>();
+  hostCheated: string | null = null;
+  redeals = 0;
+  notices: string[] = [];
+  private lastPrune = 0;
   lastSettings: RoundSettings | null = null;
 
   constructor(opts: SessionOptions) {
@@ -135,10 +148,10 @@ export class RoomSession {
     for (const l of this.listeners) l();
   }
 
-  private send(m: Message, replaceKey: string) {
-    if (this.closed) return;
+  private send(m: Message, replaceKey: string): Promise<void> {
+    if (this.closed) return Promise.resolve();
     const env: Envelope = { v: PROTOCOL_VERSION, room: this.roomId, m };
-    this.transport.publish(env, replaceKey);
+    return this.transport.publish(env, replaceKey);
   }
 
   private sendHello() {
@@ -152,25 +165,35 @@ export class RoomSession {
   receive(sender: string, raw: unknown, ts?: number) {
     if (this.closed) return;
     const now = this.now();
-    const tsMs = typeof ts === 'number' && Number.isFinite(ts) ? ts : now;
-    if (sender !== this.me && !this.allow(sender, now)) return;
+    const tsMs = typeof ts === 'number' && Number.isFinite(ts) ? Math.min(ts, now) : now;
     const msg = parseEnvelope(raw, this.roomId);
     if (!msg) return;
+    // Stale history (old rounds replayed by relays) is dropped without counting toward rate limits.
+    if ('round' in msg && msg.round < this.currentRound - 1) return;
+    if (sender !== this.me && !this.allow(sender, now)) return;
     const peer = this.peers.get(sender);
-    if (peer) peer.lastSeen = Math.max(peer.lastSeen, Math.min(now, tsMs));
+    if (peer) peer.lastSeen = Math.max(peer.lastSeen, tsMs);
     switch (msg.t) {
       case 'hello':
         if (!peer) {
+          if (this.peers.size >= MAX_PEERS) this.prunePeers(now, true);
           if (this.peers.size >= MAX_PEERS) return;
-          this.peers.set(sender, { pk: sender, name: msg.name, lastSeen: Math.min(now, tsMs), left: false, joinedAt: tsMs });
+          // Seat order uses *local* arrival time: a backdated signature can't jump the queue.
+          this.peers.set(sender, { pk: sender, name: msg.name, lastSeen: tsMs, left: false, joinedAt: now, presenceTs: tsMs });
         } else {
           peer.name = msg.name;
-          // A newer hello after a leave means they came back.
-          if (tsMs >= peer.lastSeen - 1000) peer.left = false;
+          if (tsMs >= peer.presenceTs) {
+            peer.presenceTs = tsMs;
+            peer.left = false;
+          }
         }
         break;
       case 'leave':
-        if (peer) peer.left = true;
+        // Ignore a replayed old "leave" that predates the player's latest hello.
+        if (peer && tsMs >= peer.presenceTs) {
+          peer.presenceTs = tsMs;
+          peer.left = true;
+        }
         break;
       case 'roster':
         this.onRoster(sender, msg, now, tsMs);
@@ -194,19 +217,49 @@ export class RoomSession {
 
   private onRoster(sender: string, msg: RosterMsg, now: number, ts: number) {
     if (sender !== this.hostPk) return; // only the host named in the invite may set rosters
+    if (this.hostCheated) return;
     if (!msg.players.some((p) => p.pk === this.hostPk)) return; // host always plays
     if (msg.round < this.currentRound) return;
+    const rh = rosterHash(msg, this.roomId, sha256Hex);
     if (msg.round === this.currentRound) {
       const cur = this.rounds.get(msg.round)!;
-      if (rosterHash(msg, this.roomId, sha256Hex) !== cur.rh && !cur.derived && !cur.aborted) {
-        cur.aborted = { reason: 'The host sent two different line-ups for the same round.', blame: [this.hostPk] };
+      if (rh !== cur.rh && !cur.derived && !cur.aborted) {
+        this.abortRound(cur, 'The host sent two different line-ups for the same round.', [this.hostPk]);
       }
       return;
     }
-    if (this.bufferedRosters.some((b) => b.msg.round === msg.round)) return;
+    const buffered = this.bufferedRosters.find((b) => b.msg.round === msg.round);
+    if (buffered) {
+      if (rosterHash(buffered.msg, this.roomId, sha256Hex) !== rh) {
+        this.bufferedRosters = this.bufferedRosters.filter((b) => b !== buffered);
+        this.markHostCheated('The host sent two different line-ups for the same round.');
+      }
+      return;
+    }
     this.bufferedRosters.push({ msg, at: now, ts });
     this.bufferedRosters.sort((a, b) => a.msg.round - b.msg.round);
     this.applyBufferedRosters();
+  }
+
+  /**
+   * Aborting after secrets were sealed is the only way to "re-roll" a round, so every such abort
+   * must name someone, and that someone loses their seat for the rest of this room. If the host
+   * is to blame, the room ends for good — a host must never get a second deal.
+   */
+  private abortRound(rs: RoundState, reason: string, blame: string[], tentative = false) {
+    if (rs.derived || rs.finished) return;
+    if (rs.aborted && !rs.aborted.tentative) return;
+    rs.aborted = { reason, blame, tentative };
+    if (!rs.ch) return; // nothing was sealed yet; nobody could have learned anything
+    this.redeals++;
+    for (const pk of blame) this.banned.add(pk);
+    if (blame.includes(this.hostPk)) this.markHostCheated(reason);
+  }
+
+  private markHostCheated(reason: string) {
+    if (this.hostCheated) return;
+    this.hostCheated = reason;
+    this.bufferedRosters = [];
   }
 
   /**
@@ -223,7 +276,11 @@ export class RoomSession {
       if (cur && !this.canReplace(cur)) return;
       this.bufferedRosters.shift();
       if (cur && !cur.derived && !cur.aborted && !cur.finished) {
-        cur.aborted = { reason: 'Replaced by a new line-up (a player stopped responding).', blame: next.msg.removed };
+        // Blame is computed from what *we* saw, never from the host's say-so.
+        const missing = cur.players
+          .filter((p) => (cur.ch ? cur.reveals[p.pk] === undefined : cur.commits[p.pk] === undefined))
+          .map((p) => p.pk);
+        this.abortRound(cur, 'Re-dealt because a player stopped responding during the shuffle.', missing);
       }
       this.startRound(next.msg, next.at, next.ts);
     }
@@ -238,6 +295,10 @@ export class RoomSession {
   }
 
   private startRound(msg: RosterMsg, at: number, ts: number) {
+    const readmitted = msg.players.filter((p) => this.banned.has(p.pk));
+    if (readmitted.length) {
+      this.notices.push(`Host re-admitted ${readmitted.map((p) => p.name).join(', ')}, who was removed for cheating or stalling.`);
+    }
     const rs: RoundState = {
       round: msg.round,
       players: msg.players,
@@ -289,7 +350,8 @@ export class RoomSession {
       }
       return;
     }
-    if (!this.isMember(rs, sender) || rs.aborted) return;
+    if (!this.isMember(rs, sender)) return;
+    if (rs.aborted && !(rs.aborted.tentative && msg.t === 'commit')) return;
     if (msg.t === 'commit') this.onCommit(rs, sender, msg);
     else if (msg.t === 'reveal') this.onReveal(rs, sender, msg, ts);
     else if (msg.t === 'claim') this.onClaim(rs, sender, msg.i);
@@ -303,7 +365,7 @@ export class RoomSession {
     const prev = rs.commits[sender];
     if (prev !== undefined) {
       if (prev !== msg.c && !rs.derived) {
-        rs.aborted = { reason: `${this.nameOf(sender)} tried to change their secret mid-round.`, blame: [sender] };
+        this.abortRound(rs, `${this.nameOf(sender)} tried to change their secret mid-round.`, [sender]);
       }
       return;
     }
@@ -329,11 +391,13 @@ export class RoomSession {
     }
     if (rs.reveals[sender] !== undefined || rs.derived) return;
     if (msg.ch !== rs.ch) {
-      rs.aborted = { reason: 'Players saw different secrets — someone sent conflicting messages. Round cancelled.', blame: [] };
+      // The sender saw a different commit set. Unless we catch someone else equivocating (which then
+      // replaces this blame), the sender is the one who lied about it.
+      this.abortRound(rs, `${this.nameOf(sender)} reported different secrets than everyone else. Round cancelled.`, [sender], true);
       return;
     }
     if (commitFor(msg.s, sender, this.roomId, rs.round) !== rs.commits[sender]) {
-      rs.aborted = { reason: `${this.nameOf(sender)} revealed a secret that doesn't match their commitment.`, blame: [sender] };
+      this.abortRound(rs, `${this.nameOf(sender)} revealed a secret that doesn't match their commitment.`, [sender]);
       return;
     }
     rs.reveals[sender] = msg.s;
@@ -408,8 +472,16 @@ export class RoomSession {
         }
       }
       if (this.isHost) this.hostTimeouts(rs, now);
+      else if (
+        this.phaseOf(rs, now) === 'revealing' &&
+        rs.reveals[this.hostPk] === undefined &&
+        now - (rs.commitsDoneAt ?? now) > TIMING.revealTimeoutMs + 15000
+      ) {
+        this.abortRound(rs, 'The host stopped responding during the shuffle.', [this.hostPk]);
+      }
     }
     if (this.isHost && rs?.aborted && now - this.lastHostAction > 3000) this.hostRecover(rs);
+    if (now - this.lastPrune > 30000) this.prunePeers(now, false);
     this.applyBufferedRosters();
     this.changed();
   }
@@ -446,7 +518,7 @@ export class RoomSession {
     this.lastHostAction = now;
     const players = rs.players.filter((p) => !missing.includes(p.pk));
     if (players.length < this.minPlayers) {
-      rs.aborted = { reason: 'Not enough players responded. Back to the lobby.', blame: missing };
+      this.abortRound(rs, 'Not enough players responded. Back to the lobby.', missing);
       return;
     }
     this.publishRoster(players, rs.settings, missing);
@@ -455,7 +527,8 @@ export class RoomSession {
   private hostRecover(rs: RoundState) {
     this.lastHostAction = this.now();
     if (rs.aborted?.blame.includes(this.hostPk)) return;
-    const players = rs.players.filter((p) => !rs.aborted!.blame.includes(p.pk) && !this.peers.get(p.pk)?.left);
+    if (this.hostCheated) return;
+    const players = rs.players.filter((p) => !rs.aborted!.blame.includes(p.pk) && !this.banned.has(p.pk) && !this.peers.get(p.pk)?.left);
     if (players.length >= this.minPlayers && rs.aborted!.blame.length > 0) this.publishRoster(players, rs.settings, rs.aborted!.blame);
   }
 
@@ -478,8 +551,20 @@ export class RoomSession {
   }
 
   /** Lobby line-up the host would start with: host first, then by join time, max 5. */
+  /** Forget long-gone peers and stale rate-limit buckets so neither map grows without bound. */
+  private prunePeers(now: number, aggressive: boolean) {
+    this.lastPrune = now;
+    const rs = this.rounds.get(this.currentRound);
+    const limit = aggressive ? TIMING.offlineAfterMs : 120000;
+    for (const [pk, p] of this.peers) {
+      if (pk === this.me || pk === this.hostPk || (rs && this.isMember(rs, pk))) continue;
+      if (now - p.lastSeen > limit || (aggressive && this.kicked.has(pk))) this.peers.delete(pk);
+    }
+    for (const [pk, list] of this.rate) if (!list.length || now - list[list.length - 1] > RATE_WINDOW_MS) this.rate.delete(pk);
+  }
+
   lineup(cap: number = MAX_PLAYERS): PeerInfo[] {
-    return this.onlinePeers().filter((p) => !this.kicked.has(p.pk)).slice(0, Math.min(cap, MAX_PLAYERS));
+    return this.onlinePeers().filter((p) => !this.kicked.has(p.pk) && !this.banned.has(p.pk)).slice(0, Math.min(cap, MAX_PLAYERS));
   }
 
   kick(pk: string) {
@@ -497,7 +582,7 @@ export class RoomSession {
   }
 
   canStart(cap: number = MAX_PLAYERS): boolean {
-    if (!this.isHost) return false;
+    if (!this.isHost || this.hostCheated) return false;
     const rs = this.rounds.get(this.currentRound);
     if (rs && !rs.finished && !rs.aborted) return false;
     if (this.bufferedRosters.length) return false;
@@ -523,9 +608,15 @@ export class RoomSession {
     return true;
   }
 
-  leave() {
-    this.send({ t: 'leave' }, 'presence');
+  /** Announces departure; resolves once the message reached a relay (or timed out). */
+  leave(): Promise<void> {
+    const sent = this.send({ t: 'leave' }, 'presence');
     this.close();
+    return sent;
+  }
+
+  reconnect() {
+    this.transport.reconnect?.();
   }
 
   close() {
@@ -583,6 +674,10 @@ export class RoomSession {
       msToStart,
       winners: rs?.finished && rs.derived ? rs.derived.winners : [],
       relays: this.transport.status(),
+      hostCheated: this.hostCheated,
+      banned: [...this.banned],
+      redeals: this.redeals,
+      notices: this.notices.slice(-3),
       nameOf: this.nameOf,
     };
   }

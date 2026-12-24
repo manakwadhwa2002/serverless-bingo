@@ -7,11 +7,11 @@ if (!fs.existsSync(index)) throw new Error('dist/index.html missing — run expo
 let html = fs.readFileSync(index, 'utf8');
 // Tighten what the page may do: scripts only from this origin; network only to wss relays.
 const csp =
-  "default-src 'self'; script-src 'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://*.google.com https://*.googlesyndication.com; " +
-  "connect-src 'self' wss: https://*.google.com https://*.googlesyndication.com https://*.doubleclick.net; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; " +
-  "frame-src https://*.google.com https://*.doubleclick.net https://*.googlesyndication.com; base-uri 'self'; form-action 'none'";
+  "default-src 'self'; script-src 'self' 'unsafe-inline' https://pagead2.googlesyndication.com https://*.google.com https://*.googlesyndication.com https://*.doubleclick.net https://*.gstatic.com https://*.adtrafficquality.google; " +
+  "connect-src 'self' wss: https://*.google.com https://*.googlesyndication.com https://*.doubleclick.net https://*.adtrafficquality.google; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; " +
+  "frame-src https://*.google.com https://*.doubleclick.net https://*.googlesyndication.com https://*.adtrafficquality.google; base-uri 'self'; form-action 'none'";
 if (!html.includes('Content-Security-Policy')) {
-  html = html.replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer">`);
+  html = html.replace('<head>', `<head><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="strict-origin-when-cross-origin">`);
 }
 fs.writeFileSync(index, html);
 // SPA fallback so any path under /serverless-bingo/ loads the app.

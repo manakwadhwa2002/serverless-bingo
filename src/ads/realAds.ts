@@ -1,4 +1,5 @@
 import { AD_CONFIG, AdPlacement } from './config';
+import { setWebHash, webHash } from '../lib/platform';
 
 /**
  * Web: Google H5 Games Ads (AdSense "adBreak"). Active only when an AdSense publisher id is set
@@ -14,7 +15,12 @@ declare global {
 
 let ready: Promise<boolean> | null = null;
 
+/** Web loads the ad script lazily, at the first ad break (see showRealInterstitial). */
 export function initAds(): Promise<boolean> {
+  return Promise.resolve(!!AD_CONFIG.web.adsenseClient);
+}
+
+function loadScript(): Promise<boolean> {
   if (ready) return ready;
   ready = new Promise<boolean>((resolve) => {
     const client = AD_CONFIG.web.adsenseClient;
@@ -41,16 +47,24 @@ export function initAds(): Promise<boolean> {
 }
 
 export async function showRealInterstitial(placement: AdPlacement): Promise<void> {
-  if (!(await initAds()) || !window.adBreak) return;
-  await new Promise<void>((resolve) => {
-    const t = setTimeout(resolve, 60_000);
-    window.adBreak!({
-      type: placement === 'game_start' ? 'start' : 'next',
-      name: placement,
-      adBreakDone: () => {
-        clearTimeout(t);
-        resolve();
-      },
+  // The invite (room key) lives in the URL fragment. Hide it while the third-party ad script loads
+  // and runs, so it never ends up in an ad request; restore it afterwards (refresh/rejoin keeps working).
+  const hash = webHash();
+  if (hash) setWebHash('');
+  try {
+    if (!(await loadScript()) || !window.adBreak) return;
+    await new Promise<void>((resolve) => {
+      const t = setTimeout(resolve, 60_000);
+      window.adBreak!({
+        type: placement === 'game_start' ? 'start' : 'next',
+        name: placement,
+        adBreakDone: () => {
+          clearTimeout(t);
+          resolve();
+        },
+      });
     });
-  });
+  } finally {
+    if (hash && !webHash()) setWebHash(hash);
+  }
 }

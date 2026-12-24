@@ -36,7 +36,7 @@ src/ui/        React Native screens (shared with web through react-native-web)
 src/ads/       ad abstraction – MOCK ads for now (see "Ads")
 tests/         vitest: engine, crypto, honest + adversarial multi-peer simulations
 scripts/       live relay smoke test, web post-build, keystore + asset generators
-.claude/       project agents (researcher, reviewer, security-auditor, tester, release-engineer, ux-reviewer) and skills
+.claude/       generic agents + skills (verify, deploy-github-pages, android-release-build, p2p-protocol-testing, integrate-ads, store-release-checklist)
 ```
 
 ## Develop
@@ -72,7 +72,7 @@ Store assets are in `store/`. The privacy policy is at `/privacy.html` on the we
 ## Ads
 
 Ads are **mocked**: a test interstitial appears when a game starts and when it ends. To switch to real ads,
-supply AdMob IDs (Android) and an AdSense publisher ID (web) and follow `.claude/skills/integrate-ads/SKILL.md`.
+supply AdMob IDs (Android) and an AdSense publisher ID (web) and follow the `integrate-ads` skill.
 Ads never pause or alter the game. The clock and results come from the shared seed.
 
 ## Limitations

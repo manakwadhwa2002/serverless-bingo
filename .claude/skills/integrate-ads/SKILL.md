@@ -1,14 +1,24 @@
 ---
 name: integrate-ads
-description: Replace the mock ads with real AdMob (Android/iOS) and Google H5 Games Ads / AdSense (web) once the user supplies keys. Use when the user provides ad unit IDs or asks to enable real ads.
+description: Add or switch on real ads in an Expo / React Native (+ web) app - AdMob interstitials on Android/iOS and Google H5 Games Ads (AdSense adBreak) on web - behind a mockable ad abstraction. Use when the user supplies ad unit IDs or asks to add/enable ads.
 ---
-Ads are behind `src/ads/` with one interface: `showInterstitial(placement: 'game_start' | 'game_end')`. Mock implementation lives in `src/ads/MockAd.tsx`; IDs in `src/ads/config.ts`.
-Native (AdMob):
-1. `npx expo install react-native-google-mobile-ads` and add its config plugin to app.json with `androidAppId` / `iosAppId`.
-2. Implement `src/ads/adapter.native.ts` using `InterstitialAd.createForAdRequest(unitId)`; load early, show on placement, resolve on CLOSED/ERROR.
-3. Add UMP consent (the library's `AdsConsent`) before the first request — required in EEA/UK.
-4. Requires a dev/production build (not Expo Go). Use Google test IDs until the app is approved.
-Web (H5 Games Ads, the AdSense product meant for game interstitials):
-1. Put the `ca-pub-...` client in `src/ads/config.ts`; `adapter.web.ts` injects adsbygoogle.js with `data-ad-frequency-hint` and calls `adBreak({type:'start'|'next', name, beforeAd, afterAd, adBreakDone})`.
-2. Add `ads.txt` to the site root (GitHub Pages project sites can't serve root ads.txt — needs a custom domain).
-Rules: an ad must never block or alter the game clock or results; always resolve the promise even if the ad fails. Set `ADS_MODE` to 'real' in config.ts only after keys are set. Update the privacy policy (docs/privacy-policy.md) and Play "Data safety" (Ads: yes; Advertising ID).
+Where the app's ad abstraction, config and placements live is in `AGENTS.md` → Project facts.
+
+**Design rules**
+- One interface, e.g. `showInterstitial(placement): Promise<void>`, with mock / real / off modes in one config file. UI code never imports an ad SDK directly.
+- The promise always resolves (closed, failed, no fill, timed out). An ad must never block, pause or alter game state, timers or results.
+- Frequency cap (e.g. ≥60 s between interstitials) to respect Google policy.
+- Use Google's public **test IDs** until the app is approved; never click live ads yourself.
+
+**Native (AdMob)**
+1. `npx expo install react-native-google-mobile-ads`; add its config plugin to app.json with `androidAppId` / `iosAppId`.
+2. Implement the native adapter with `InterstitialAd.createForAdRequest(unitId)`: preload early, show on placement, resolve on CLOSED or ERROR, preload the next.
+3. Consent: the SDK's UMP API (`AdsConsent`) before the first request — required in EEA/UK.
+4. Needs a dev/production build (not Expo Go); rebuild with the `android-release-build` skill.
+
+**Web (H5 Games Ads)**
+1. Load `adsbygoogle.js` with `data-ad-client="ca-pub-…"` (and `data-adbreak-test="on"` while testing); define `adBreak`/`adConfig`.
+2. Call `adBreak({ type: 'start' | 'next', name, beforeAd, afterAd, adBreakDone })` and resolve in `adBreakDone`.
+3. Allow the ad domains in any Content-Security-Policy. `ads.txt` must be at the domain root — GitHub Pages project sites need a custom domain for that.
+
+**Compliance**: update the privacy policy (ad SDK, Advertising ID, consent), Play Console "Contains ads" + Data safety, and check the target audience (children's apps need families-certified ad settings).

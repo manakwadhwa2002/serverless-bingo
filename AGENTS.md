@@ -38,7 +38,25 @@ Run lint and typecheck before declaring any task done.
 - `src/ui/`, `App.tsx` — React Native UI (also web via react-native-web). `src/ads/` — ad abstraction (mock for now).
 - Tests: `npm test` (unit + adversarial multi-peer simulations). Live relays: `npm run smoke:relays` (needs network;
   the Claude sandbox blocks WebSockets, so run it unsandboxed).
-- Project agents live in `.claude/agents/`, skills in `.claude/skills/`.
+- Agents (`.claude/agents/`) and skills (`.claude/skills/`) are **generic** (any Expo/RN + web app);
+  everything specific to this project lives in "Project facts" below. Update this list, not the skills.
+
+## Project facts (read by the generic agents and skills)
+
+| Fact | Value |
+|---|---|
+| Android package | `com.manakwadhwa.serverlessbingo` |
+| Public web URL | https://manakwadhwa2002.github.io/serverless-bingo/ (base path `/serverless-bingo`) |
+| Test / typecheck | `npm test` · `npm run typecheck` |
+| Web build / deploy | `npm run build:web` (adds CSP, 404.html, .nojekyll, privacy.html) · `npm run deploy:web` |
+| Android | `npm run android:keystore` (once) · `android:prebuild` · `android:aab` · `android:apk`; copies kept in `release/` (gitignored) |
+| Signing | `keystore/upload.keystore` + `keystore/keystore.properties` (gitignored), wired by `plugins/withReleaseSigning.js` |
+| Live network tests | `npm run smoke:relays` (3 Node peers over public Nostr relays) · `npm run e2e:web -- <baseUrl> <outDir>` (2 headless Chrome players) |
+| P2P code | transport `src/net/`, replicated state machine `src/session/RoomSession.ts`, fairness `src/engine/fairness.ts`, simulations `tests/session.test.ts` (in-memory bus: `src/net/memoryTransport.ts`) |
+| Ads | abstraction `src/ads/AdProvider.tsx`, config/IDs `src/ads/config.ts` (`ADS_MODE`), placements `game_start` / `game_end` |
+| UI | screens in `src/ui/`, state router in `App.tsx` |
+| Privacy policy | `docs/privacy.html` → served at `/privacy.html` |
+| Store assets | `store/` |
 
 ## Building with EAS
 

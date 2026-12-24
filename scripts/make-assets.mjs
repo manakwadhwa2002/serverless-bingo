@@ -36,7 +36,7 @@ const feature = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="50
   <rect width="1024" height="500" fill="${BG}"/>
   ${'BINGO'.split('').map((l, i) => ball(152 + i * 180, 190, 72, COLS[i], l)).join('')}
   <text x="512" y="360" font-family="Arial Black, Arial" font-weight="900" font-size="58" fill="#fff" text-anchor="middle">Bingo</text>
-  <text x="512" y="420" font-family="Arial, sans-serif" font-size="30" fill="#C9C3F0" text-anchor="middle">Play with friends · no server · no sign-up · cheat-proof</text>
+  <text x="512" y="420" font-family="Arial, sans-serif" font-size="30" fill="#C9C3F0" text-anchor="middle">Turn-by-turn · play with friends · no sign-up</text>
 </svg>`;
 
 const jobs = [

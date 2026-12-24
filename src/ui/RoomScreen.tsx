@@ -26,7 +26,8 @@ interface Props {
 export function RoomScreen({ invite, name, practiceBots, prefs, onPrefs, onExit }: Props) {
   const { session, error, leave } = useRoom(invite, name, practiceBots);
   const { width } = useWindowDimensions();
-  const contentWidth = Math.min(width - 24, 480);
+  // Tablets (700+ wide) get a bigger grid instead of a narrow column with empty margins.
+  const contentWidth = width >= 700 ? Math.min(width - 48, 680) : Math.min(width - 24, 480);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const showToast = (t: string) => {

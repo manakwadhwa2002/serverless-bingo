@@ -122,7 +122,7 @@ export function HomeScreen({ name, onName, onCreate, onJoin, onPractice, onHowTo
 }
 
 const s = StyleSheet.create({
-  wrap: { padding: 16, gap: 16, width: '100%', maxWidth: 480, alignSelf: 'center', paddingBottom: 48 },
+  wrap: { padding: 16, gap: 16, width: '100%', maxWidth: 560, alignSelf: 'center', paddingBottom: 48 },
   logoRow: { flexDirection: 'row', justifyContent: 'center', gap: 8, marginTop: 24 },
   logoBall: { width: 54, height: 54, borderRadius: 27, alignItems: 'center', justifyContent: 'center', borderWidth: 3, borderColor: '#fff' },
   logoText: { color: '#fff', fontSize: 28, fontWeight: '900' },

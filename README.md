@@ -1,5 +1,7 @@
 # Bingo
 
+**Architecture, flows and technology choices (with diagrams): [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**
+
 Multiplayer bingo for **Android and the web** with **no server, no login and no way to rig the game**.
 2–5 players join from a shared link and play over the decentralized [Nostr](https://nostr.com) relay network.
 Every phone is a full referee.

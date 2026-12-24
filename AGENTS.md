@@ -62,6 +62,7 @@ Run lint and typecheck before declaring any task done.
 | P2P code | transport `src/net/`, replicated state machine `src/session/RoomSession.ts`, fairness `src/engine/fairness.ts`, simulations `tests/session.test.ts` (in-memory bus: `src/net/memoryTransport.ts`) |
 | Ads | abstraction `src/ads/AdProvider.tsx`, config/IDs `src/ads/config.ts` (`ADS_MODE`), placements `game_start` / `game_end` |
 | UI | screens in `src/ui/`, state router in `App.tsx` |
+| Architecture doc | `docs/ARCHITECTURE.md` (Mermaid). Update it when modules, dependencies, messages or flows change |
 | Privacy policy | `docs/privacy.html` → served at `/privacy.html` |
 | Store assets | `store/` |
 

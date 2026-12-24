@@ -39,7 +39,7 @@ Run lint and typecheck before declaring any task done.
   `fairness.ts` commit-reveal + turn order + tie-break, `protocol.ts` validation). No I/O.
 - `src/session/RoomSession.ts` — replicated state machine every peer runs; trusts nothing from the network.
 - `src/net/` — transports: `NostrTransport` (public relays, signed + AES-GCM encrypted), `MemoryTransport` (tests, practice).
-- `src/ui/`, `App.tsx` — React Native UI (also web via react-native-web). `src/ads/` — ad abstraction (mock for now).
+- `src/ui/`, `App.tsx` — React Native UI (also web via react-native-web). `src/ads/` — ad abstraction (AdMob on Android; web ads off until an AdSense id is set).
 - Tests: `npm test` (unit + adversarial multi-peer simulations). Live relays: `npm run smoke:relays` (needs network;
   the Claude sandbox blocks WebSockets, so run it unsandboxed).
 - Agents and skills are **generic** (any Expo/RN + web app) and shared across projects: they live one level up, in
@@ -60,7 +60,7 @@ Run lint and typecheck before declaring any task done.
 | Live network tests | `npm run smoke:relays` (3 Node peers over public Nostr relays) · `npm run e2e:web -- <baseUrl> <outDir>` (2 headless Chrome players) · `node scripts/e2e-stale-link.mjs <baseUrl>` (old invite → "Game not found") |
 | Game rules | engine `src/engine/card.ts` + `turns.ts`, tie-break `fairness.ts`, game phase in `RoomSession.ts` (`onGame`/`recompute`/`maybeFinish`/`autoPlay`), rules text `src/ui/InfoScreens.tsx`, bots in `src/ui/useRoom.ts` |
 | P2P code | transport `src/net/`, replicated state machine `src/session/RoomSession.ts`, fairness `src/engine/fairness.ts`, simulations `tests/session.test.ts` (in-memory bus: `src/net/memoryTransport.ts`) |
-| Ads | abstraction `src/ads/AdProvider.tsx`, config/IDs `src/ads/config.ts` (`ADS_MODE`), placements `game_start` / `game_end` |
+| Ads | abstraction `src/ads/AdProvider.tsx`, adapters `src/ads/realAds.native.ts` (AdMob, test unit in `__DEV__`) / `realAds.ts` (web adBreak, needs `adsenseClient`), config/IDs `src/ads/config.ts` (`ADS_MODE` = real), placements `game_start` / `game_end`. app-ads.txt goes in the user-site repo `manakwadhwa2002.github.io` |
 | UI | screens in `src/ui/`, state router in `App.tsx` |
 | Architecture doc | `docs/ARCHITECTURE.md` (Mermaid). Update it when modules, dependencies, messages or flows change |
 | Privacy policy | `docs/privacy.html` → served at `/privacy.html` |

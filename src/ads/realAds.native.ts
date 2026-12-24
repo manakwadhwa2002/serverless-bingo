@@ -12,6 +12,7 @@ let interstitial: import('react-native-google-mobile-ads').InterstitialAd | null
 let loaded = false;
 
 function unitId(): string {
+  if (__DEV__ && ads) return ads.TestIds.INTERSTITIAL; // dev client: Google's test ads only
   return Platform.OS === 'ios' ? AD_CONFIG.admob.interstitial.ios : AD_CONFIG.admob.interstitial.android;
 }
 

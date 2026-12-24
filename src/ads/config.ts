@@ -4,7 +4,7 @@
  */
 export type AdPlacement = 'game_start' | 'game_end';
 
-export const ADS_MODE: 'mock' | 'real' | 'off' = 'mock';
+export const ADS_MODE: 'mock' | 'real' | 'off' = 'real';
 
 export const AD_CONFIG = {
   /** Seconds before the mock interstitial can be closed. */
@@ -12,11 +12,12 @@ export const AD_CONFIG = {
   /** Never show more than one interstitial within this window (also Google policy friendly). */
   minIntervalMs: 60_000,
   admob: {
-    // Google's public TEST ids — replace with your own from the AdMob console.
-    androidAppId: 'ca-app-pub-3940256099942544~3347511713',
+    // Live AdMob app (Android). Dev builds still request Google's TEST ad unit (see realAds.native.ts),
+    // so we never load or tap our own live ads while developing — that gets AdMob accounts banned.
+    androidAppId: 'ca-app-pub-4423993827357111~5982838731',
     iosAppId: 'ca-app-pub-3940256099942544~1458002511',
     interstitial: {
-      android: 'ca-app-pub-3940256099942544/1033173712',
+      android: 'ca-app-pub-4423993827357111/3332624667',
       ios: 'ca-app-pub-3940256099942544/4411468910',
     },
   },

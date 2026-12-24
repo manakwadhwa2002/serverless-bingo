@@ -2,7 +2,7 @@
   "expo": {
     "name": "Bingo",
     "slug": "serverless-bingo",
-    "version": "1.1.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "scheme": "serverlessbingo",
@@ -21,7 +21,7 @@
     },
     "android": {
       "package": "com.bingo.free",
-      "versionCode": 2,
+      "versionCode": 3,
       "adaptiveIcon": {
         "backgroundColor": "#1B1446",
         "foregroundImage": "./assets/android-icon-foreground.png",
